@@ -1,0 +1,418 @@
+/**
+ * FaceAttend – Admin Dashboard JavaScript
+ * ----------------------------------------
+ * Handles login, section navigation, API calls, and live camera feeds.
+ */
+
+'use strict';
+
+const API = '/api';
+let TOKEN = localStorage.getItem('fa_token') || '';
+let wsConnections = {};  // camera_id → WebSocket
+
+// ── Utility ──────────────────────────────────────────────────────────────────
+
+/** Escape a value for safe injection into innerHTML. */
+function esc(v) {
+  if (v == null) return '';
+  return String(v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function apiFetch(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (TOKEN) headers['Authorization'] = `Bearer ${TOKEN}`;
+  const res = await fetch(API + path, { ...opts, headers });
+  if (res.status === 401) { logout(); return null; }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || res.statusText);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function fmtTs(ts) {
+  if (!ts) return '–';
+  return new Date(ts).toLocaleString();
+}
+
+function showToast(msg, type = 'success') {
+  const el = document.createElement('div');
+  el.className = `toast align-items-center text-white bg-${type} border-0 show position-fixed bottom-0 end-0 m-3`;
+  el.style.zIndex = 9999;
+  el.innerHTML = `<div class="d-flex"><div class="toast-body">${msg}</div>
+    <button type="button" class="btn-close btn-close-white me-2 m-auto" onclick="this.closest('.toast').remove()"></button></div>`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+// ── Auth ─────────────────────────────────────────────────────────────────────
+
+async function doLogin() {
+  const u = document.getElementById('login-username').value;
+  const p = document.getElementById('login-password').value;
+  try {
+    const data = await fetch(`${API}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: u, password: p }),
+    });
+    if (!data.ok) throw new Error('Invalid credentials');
+    const json = await data.json();
+    TOKEN = json.access_token;
+    localStorage.setItem('fa_token', TOKEN);
+    document.getElementById('login-overlay').classList.add('d-none');
+    loadDashboard();
+  } catch (e) {
+    const err = document.getElementById('login-error');
+    err.textContent = e.message;
+    err.classList.remove('d-none');
+  }
+}
+
+function logout() {
+  TOKEN = '';
+  localStorage.removeItem('fa_token');
+  document.getElementById('login-overlay').classList.remove('d-none');
+  Object.values(wsConnections).forEach(ws => ws.close());
+  wsConnections = {};
+}
+
+// ── Navigation ────────────────────────────────────────────────────────────────
+
+const SECTIONS = ['dashboard', 'cameras', 'persons', 'attendance', 'alerts', 'reports'];
+
+function showSection(name) {
+  SECTIONS.forEach(s => {
+    document.getElementById(`section-${s}`).classList.toggle('d-none', s !== name);
+    document.getElementById(`nav-${s}`).classList.toggle('active', s !== name ? false : true);
+  });
+  const loaders = { dashboard: loadDashboard, cameras: loadCameras, persons: loadPersons,
+                    attendance: loadAttendance, alerts: loadAlerts };
+  if (loaders[name]) loaders[name]();
+}
+
+// ── Dashboard ─────────────────────────────────────────────────────────────────
+
+async function loadDashboard() {
+  try {
+    const [persons, cameras, todayLogs, alerts] = await Promise.all([
+      apiFetch('/persons'),
+      apiFetch('/cameras'),
+      apiFetch('/attendance/today'),
+      apiFetch('/alerts?unacknowledged_only=true&limit=500'),
+    ]);
+    if (!persons) return;
+
+    document.getElementById('stat-persons').textContent = persons.length;
+    document.getElementById('stat-cameras').textContent =
+      cameras.filter(c => c.status === 'ACTIVE').length;
+    document.getElementById('stat-today').textContent = todayLogs.length;
+    document.getElementById('stat-alerts').textContent = alerts.length;
+
+    const badge = document.getElementById('alert-badge');
+    if (alerts.length > 0) {
+      badge.textContent = alerts.length;
+      badge.classList.remove('d-none');
+    } else {
+      badge.classList.add('d-none');
+    }
+
+    const tbody = document.getElementById('today-table-body');
+    tbody.innerHTML = todayLogs.map(log => `
+      <tr>
+        <td>${esc(log.person_name) || '?'}</td>
+        <td><span class="badge badge-${esc(log.event)}">${esc(log.event)}</span></td>
+        <td>${esc(fmtTs(log.timestamp))}</td>
+        <td>${esc(log.camera_name) || '–'}</td>
+        <td>${log.confidence != null ? (log.confidence * 100).toFixed(1) + '%' : '–'}</td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    console.error('Dashboard load error:', e);
+  }
+}
+
+// ── Cameras ───────────────────────────────────────────────────────────────────
+
+async function loadCameras() {
+  const cameras = await apiFetch('/cameras');
+  if (!cameras) return;
+  const grid = document.getElementById('cameras-grid');
+  grid.innerHTML = cameras.map(cam => `
+    <div class="col-md-4">
+      <div class="card bg-secondary p-3">
+        <div class="camera-card-live mb-2" id="live-${esc(cam.id)}">
+          <div class="text-center text-white-50 p-4" id="live-placeholder-${esc(cam.id)}">
+            <i class="bi bi-camera-video-off fs-2"></i>
+            <div class="small mt-1">Stream not started</div>
+          </div>
+        </div>
+        <div class="fw-bold">${esc(cam.name)}</div>
+        <div class="text-white-50 small">${esc(cam.zone) || 'No zone'} · ${esc(cam.location) || 'No location'}</div>
+        <div class="text-white-50 small">Source: <code>${esc(cam.source)}</code></div>
+        <div class="text-white-50 small">${esc(cam.fps)} FPS · ${esc(cam.width)}×${esc(cam.height)}</div>
+        <div class="mt-1">
+          <span class="badge ${cam.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${esc(cam.status)}</span>
+        </div>
+        <div class="d-flex gap-2 mt-2">
+          <button class="btn btn-success btn-sm flex-fill" onclick="startCamera('${esc(cam.id)}')">
+            <i class="bi bi-play-fill"></i> Start
+          </button>
+          <button class="btn btn-warning btn-sm flex-fill" onclick="stopCamera('${esc(cam.id)}')">
+            <i class="bi bi-stop-fill"></i> Stop
+          </button>
+          <button class="btn btn-danger btn-sm" onclick="deleteCamera('${esc(cam.id)}')">
+            <i class="bi bi-trash"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function addCamera() {
+  const payload = {
+    name: document.getElementById('cam-name').value,
+    source: document.getElementById('cam-source').value || '0',
+    zone: document.getElementById('cam-zone').value || null,
+    location: document.getElementById('cam-location').value || null,
+    fps: parseInt(document.getElementById('cam-fps').value) || 15,
+    width: parseInt(document.getElementById('cam-width').value) || 640,
+    height: parseInt(document.getElementById('cam-height').value) || 480,
+  };
+  try {
+    await apiFetch('/cameras', { method: 'POST', body: JSON.stringify(payload) });
+    bootstrap.Modal.getInstance(document.getElementById('modal-add-camera')).hide();
+    showToast('Camera added');
+    loadCameras();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function startCamera(id) {
+  try {
+    await apiFetch(`/cameras/${id}/start`, { method: 'POST' });
+    showToast('Camera started');
+    connectLiveStream(id);
+    loadCameras();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function stopCamera(id) {
+  try {
+    if (wsConnections[id]) { wsConnections[id].close(); delete wsConnections[id]; }
+    await apiFetch(`/cameras/${id}/stop`, { method: 'POST' });
+    showToast('Camera stopped');
+    loadCameras();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function deleteCamera(id) {
+  if (!confirm('Delete this camera?')) return;
+  try {
+    await apiFetch(`/cameras/${id}`, { method: 'DELETE' });
+    showToast('Camera deleted');
+    loadCameras();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+function connectLiveStream(cameraId) {
+  if (wsConnections[cameraId]) wsConnections[cameraId].close();
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/stream/${cameraId}`);
+  wsConnections[cameraId] = ws;
+
+  ws.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    const container = document.getElementById(`live-${cameraId}`);
+    if (!container) { ws.close(); return; }
+
+    let img = container.querySelector('img');
+    if (!img) {
+      container.innerHTML = '';
+      img = document.createElement('img');
+      img.alt = 'Live feed';
+      const overlay = document.createElement('div');
+      overlay.className = 'overlay text-white';
+      overlay.id = `overlay-${cameraId}`;
+      container.appendChild(img);
+      container.appendChild(overlay);
+    }
+    img.src = `data:image/jpeg;base64,${data.frame}`;
+    const ol = document.getElementById(`overlay-${cameraId}`);
+    if (ol) ol.textContent = data.faces.map(f => `${f.name} (${(f.confidence*100).toFixed(0)}%)`).join(', ');
+  };
+
+  ws.onerror = () => showToast(`Stream error for camera ${cameraId}`, 'warning');
+}
+
+// ── Persons ───────────────────────────────────────────────────────────────────
+
+async function loadPersons() {
+  const persons = await apiFetch('/persons');
+  if (!persons) return;
+  const tbody = document.getElementById('persons-table-body');
+  tbody.innerHTML = persons.map(p => `
+    <tr>
+      <td>${esc(p.name)}</td>
+      <td>${esc(p.employee_id) || '–'}</td>
+      <td>${esc(p.department) || '–'}</td>
+      <td>${esc(p.email) || '–'}</td>
+      <td><span class="badge ${p.is_active ? 'bg-success' : 'bg-secondary'}">${p.is_active ? 'Active' : 'Inactive'}</span></td>
+      <td>
+        <button class="btn btn-sm btn-danger" onclick="deletePerson('${esc(p.id)}')">
+          <i class="bi bi-trash"></i>
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addPerson() {
+  const name = document.getElementById('p-name').value.trim();
+  if (!name) { showToast('Name is required', 'danger'); return; }
+  try {
+    const person = await apiFetch('/persons', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        employee_id: document.getElementById('p-empid').value || null,
+        department: document.getElementById('p-dept').value || null,
+        email: document.getElementById('p-email').value || null,
+      }),
+    });
+    // Upload photo if provided
+    const photoFile = document.getElementById('p-photo').files[0];
+    if (photoFile && person) {
+      const fd = new FormData();
+      fd.append('file', photoFile);
+      const res = await fetch(`${API}/persons/${person.id}/photo`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${TOKEN}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || 'Photo upload failed', 'warning');
+      }
+    }
+    bootstrap.Modal.getInstance(document.getElementById('modal-add-person')).hide();
+    showToast('Person added');
+    loadPersons();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function deletePerson(id) {
+  if (!confirm('Delete this person and all their data?')) return;
+  try {
+    await apiFetch(`/persons/${id}`, { method: 'DELETE' });
+    showToast('Person deleted');
+    loadPersons();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+// ── Attendance ────────────────────────────────────────────────────────────────
+
+async function loadAttendance() {
+  const start = document.getElementById('filter-start').value;
+  const end = document.getElementById('filter-end').value;
+  let url = '/attendance?limit=500';
+  if (start) url += `&start=${start}T00:00:00`;
+  if (end) url += `&end=${end}T23:59:59`;
+
+  const logs = await apiFetch(url);
+  if (!logs) return;
+  const tbody = document.getElementById('attendance-table-body');
+  tbody.innerHTML = logs.map(log => `
+    <tr>
+      <td>${esc(log.person_name) || '?'}</td>
+      <td><span class="badge badge-${esc(log.event)}">${esc(log.event)}</span></td>
+      <td>${esc(fmtTs(log.timestamp))}</td>
+      <td>${esc(log.camera_name) || '–'}</td>
+      <td>${log.confidence != null ? (log.confidence * 100).toFixed(1) + '%' : '–'}</td>
+      <td>${esc(log.notes) || ''}</td>
+    </tr>
+  `).join('');
+}
+
+// ── Alerts ────────────────────────────────────────────────────────────────────
+
+async function loadAlerts() {
+  const unacked = document.getElementById('alerts-unacked-only').checked;
+  const alerts = await apiFetch(`/alerts?unacknowledged_only=${unacked}&limit=200`);
+  if (!alerts) return;
+  const tbody = document.getElementById('alerts-table-body');
+  tbody.innerHTML = alerts.map(a => `
+    <tr class="${a.is_acknowledged ? 'opacity-50' : ''}">
+      <td><span class="badge bg-warning text-dark">${esc(a.alert_type)}</span></td>
+      <td>${esc(a.message)}</td>
+      <td>${esc(a.camera_id) || '–'}</td>
+      <td>${esc(fmtTs(a.created_at))}</td>
+      <td>
+        ${!a.is_acknowledged ? `<button class="btn btn-sm btn-outline-light" onclick="ackAlert('${esc(a.id)}')">Ack</button>` : '<span class="text-success small">Acked</span>'}
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function ackAlert(id) {
+  try {
+    await apiFetch(`/alerts/${id}/acknowledge`, { method: 'POST' });
+    showToast('Alert acknowledged');
+    loadAlerts();
+    loadDashboard();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+// ── Reports ───────────────────────────────────────────────────────────────────
+
+async function downloadReport(format) {
+  // Validate format to prevent URL injection
+  const safeFormat = format === 'excel' ? 'excel' : 'pdf';
+  const start = document.getElementById('report-start').value;
+  const end = document.getElementById('report-end').value;
+  if (!start || !end) { showToast('Please select a date range', 'warning'); return; }
+  // Build URL from validated/typed inputs only (date inputs produce YYYY-MM-DD)
+  const url = `${API}/reports/${encodeURIComponent(safeFormat)}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+  // Fetch as blob to pass auth header
+  try {
+    const res = await fetch(url, { headers: { 'Authorization': `Bearer ${TOKEN}` } });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = `attendance_${start}_${end}.${safeFormat === 'excel' ? 'xlsx' : 'pdf'}`;
+    link.click();
+    URL.revokeObjectURL(blobUrl);
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+
+window.addEventListener('DOMContentLoaded', () => {
+  // Set default dates for filters
+  const today = new Date().toISOString().split('T')[0];
+  const week = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
+  ['filter-start', 'report-start'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = week;
+  });
+  ['filter-end', 'report-end'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = today;
+  });
+
+  if (TOKEN) {
+    document.getElementById('login-overlay').classList.add('d-none');
+    loadDashboard();
+  }
+
+  // Poll dashboard every 30 s
+  setInterval(() => {
+    const dash = document.getElementById('section-dashboard');
+    if (!dash.classList.contains('d-none')) loadDashboard();
+  }, 30000);
+});

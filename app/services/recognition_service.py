@@ -1,0 +1,139 @@
+"""
+Recognition Service
+===================
+Ties together the face recognition pipeline, gesture detector,
+attendance engine, and alert service into a single processing worker
+for one camera stream.
+
+ProcessingWorker.run() is meant to be executed in a background thread.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from typing import Optional
+
+import cv2
+import numpy as np
+
+from app.core.attendance_logic import attendance_engine
+from app.core.camera_stream import camera_manager
+from app.core.face_recognition_pipeline import FaceRecognitionPipeline, draw_recognition_results
+from app.core.gesture_detection import Gesture, GestureDetector
+from app.models import AttendanceEvent
+from app.models.database import AsyncSessionLocal
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+
+class ProcessingWorker:
+    """
+    One processing worker per camera stream.
+
+    Reads frames → runs face recognition + gesture detection →
+    calls the attendance engine → triggers alerts.
+    """
+
+    def __init__(
+        self,
+        camera_id: str,
+        alert_callback=None,
+    ) -> None:
+        self.camera_id = camera_id
+        self._alert_callback = alert_callback
+        self._stop_event = threading.Event()
+        self._face_pipeline = FaceRecognitionPipeline()
+        self._gesture_detector = GestureDetector()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def start(self) -> threading.Thread:
+        """Start the worker in a background daemon thread."""
+        t = threading.Thread(
+            target=self._run_sync,
+            name=f"worker-{self.camera_id}",
+            daemon=True,
+        )
+        t.start()
+        return t
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    # ── Internal ────────────────────────────────────────────────────────────
+
+    def _run_sync(self) -> None:
+        """Entry point for the worker thread.  Creates its own event loop."""
+        self._loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._loop)
+        try:
+            self._loop.run_until_complete(self._process_loop())
+        finally:
+            self._loop.close()
+
+    async def _process_loop(self) -> None:
+        logger.info("Processing worker started for camera %s", self.camera_id)
+
+        while not self._stop_event.is_set():
+            frame = camera_manager.get_frame(self.camera_id, timeout=0.5)
+            if frame is None:
+                continue
+
+            await self._process_frame(frame)
+
+        logger.info("Processing worker stopped for camera %s", self.camera_id)
+
+    async def _process_frame(self, frame: np.ndarray) -> None:
+        # ── Face recognition ────────────────────────────────────────────────
+        results = self._face_pipeline.process_frame(frame)
+
+        async with AsyncSessionLocal() as db:
+            for res in results:
+                if res.person_id is None:
+                    # Unknown face – trigger alert
+                    if settings.ALERT_UNKNOWN_FACE and self._alert_callback:
+                        snapshot = self._snapshot(frame)
+                        await self._alert_callback(
+                            "UNKNOWN_FACE",
+                            person_id=None,
+                            camera_id=self.camera_id,
+                            message="Unknown face detected",
+                            snapshot=snapshot,
+                            db=db,
+                        )
+                    continue
+
+                # Mark IN automatically on entry
+                if settings.MARK_IN_ON_ENTRY:
+                    await attendance_engine.mark(
+                        db,
+                        person_id=res.person_id,
+                        camera_id=self.camera_id,
+                        event=AttendanceEvent.IN,
+                        confidence=res.confidence,
+                    )
+
+            # ── Gesture detection ────────────────────────────────────────────
+            if settings.GESTURE_SIGNOUT_ENABLED:
+                gesture, _ = self._gesture_detector.process_frame(frame, self.camera_id)
+                if gesture == Gesture.WAVE:
+                    # Attribute the wave to the most-recently-seen person
+                    if results and results[0].person_id:
+                        await attendance_engine.mark(
+                            db,
+                            person_id=results[0].person_id,
+                            camera_id=self.camera_id,
+                            event=AttendanceEvent.OUT,
+                            confidence=results[0].confidence,
+                            notes="Gesture sign-out (wave)",
+                        )
+
+            await db.commit()
+
+    @staticmethod
+    def _snapshot(frame: np.ndarray) -> Optional[bytes]:
+        """Encode frame as JPEG bytes for alert snapshots."""
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        return bytes(buf) if ok else None
