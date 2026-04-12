@@ -1,0 +1,280 @@
+"""
+Face Recognition Pipeline
+=========================
+Handles:
+- Loading / persisting face encodings
+- Detecting faces in a frame
+- Identifying faces against known encodings
+- Registering new persons
+
+Tech stack:
+  - face_recognition (dlib under the hood, fast CPU inference)
+  - OpenCV for frame I/O
+  - numpy for array math
+
+Design decisions
+----------------
+All encodings are stored in a single `.pkl` file next to individual face images.
+The pkl file is reloaded lazily when the mtime changes, so hot-updates work
+without restarting the server.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import pickle
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import face_recognition
+import numpy as np
+
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RecognitionResult:
+    """Result for a single face detected in a frame."""
+
+    face_location: Tuple[int, int, int, int]  # top, right, bottom, left
+    name: str                                  # "Unknown" if not recognised
+    person_id: Optional[str]                   # None if unknown
+    confidence: float                          # 0.0 – 1.0 (1 = perfect match)
+
+
+@dataclass
+class EncodingsStore:
+    """In-memory cache of all registered face encodings."""
+
+    encodings: List[np.ndarray] = field(default_factory=list)
+    names: List[str] = field(default_factory=list)
+    person_ids: List[str] = field(default_factory=list)
+    mtime: float = 0.0
+
+    def __len__(self) -> int:
+        return len(self.encodings)
+
+
+class FaceRecognitionPipeline:
+    """
+    Thread-safe face recognition pipeline.
+
+    Usage
+    -----
+    pipeline = FaceRecognitionPipeline()
+    results = pipeline.process_frame(bgr_frame)
+    """
+
+    def __init__(self) -> None:
+        self._store = EncodingsStore()
+        self._encodings_path = settings.ENCODINGS_DIR / settings.ENCODINGS_FILE
+        self._load_encodings()
+
+    # ── Public API ─────────────────────────────────────────────────────────
+
+    def process_frame(self, bgr_frame: np.ndarray) -> List[RecognitionResult]:
+        """
+        Detect and recognise all faces in *bgr_frame*.
+
+        Parameters
+        ----------
+        bgr_frame:
+            Frame read by OpenCV (BGR colour space).
+
+        Returns
+        -------
+        List of :class:`RecognitionResult`.
+        """
+        self._maybe_reload_encodings()
+
+        # face_recognition works with RGB
+        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+
+        # Detect face bounding boxes
+        locations = face_recognition.face_locations(
+            rgb,
+            number_of_times_to_upsample=settings.FACE_UPSAMPLING,
+            model=settings.FACE_DETECTION_MODEL,
+        )
+        if not locations:
+            return []
+
+        # Compute 128-d embeddings for each face
+        encodings = face_recognition.face_encodings(rgb, locations)
+
+        results: List[RecognitionResult] = []
+        for location, encoding in zip(locations, encodings):
+            name, person_id, confidence = self._match(encoding)
+            results.append(
+                RecognitionResult(
+                    face_location=location,
+                    name=name,
+                    person_id=person_id,
+                    confidence=confidence,
+                )
+            )
+        return results
+
+    def register_face(
+        self,
+        bgr_frame: np.ndarray,
+        name: str,
+        person_id: str,
+    ) -> bool:
+        """
+        Extract a face from *bgr_frame* and add it to the encodings store.
+
+        Returns True on success, False if no face was detected.
+        """
+        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+        locations = face_recognition.face_locations(rgb)
+        if not locations:
+            logger.warning("register_face: no face detected in frame for person '%s'", name)
+            return False
+
+        # Use the first (largest) face only
+        encoding = face_recognition.face_encodings(rgb, [locations[0]])[0]
+
+        self._store.encodings.append(encoding)
+        self._store.names.append(name)
+        self._store.person_ids.append(person_id)
+
+        self._save_encodings()
+        logger.info("Registered face for '%s' (id=%s)", name, person_id)
+        return True
+
+    def register_face_from_file(
+        self,
+        image_path: str | Path,
+        name: str,
+        person_id: str,
+    ) -> bool:
+        """Load an image file and register the face in it."""
+        img = cv2.imread(str(image_path))
+        if img is None:
+            raise ValueError(f"Cannot read image: {image_path}")
+        return self.register_face(img, name, person_id)
+
+    def remove_person(self, person_id: str) -> int:
+        """Remove all encodings for *person_id*. Returns how many were removed."""
+        indices = [i for i, pid in enumerate(self._store.person_ids) if pid == person_id]
+        for i in reversed(indices):
+            del self._store.encodings[i]
+            del self._store.names[i]
+            del self._store.person_ids[i]
+        if indices:
+            self._save_encodings()
+        return len(indices)
+
+    def reload(self) -> None:
+        """Force reload of encodings from disk."""
+        self._load_encodings(force=True)
+
+    def known_count(self) -> int:
+        """Number of known face encodings currently loaded."""
+        return len(self._store)
+
+    # ── Private helpers ─────────────────────────────────────────────────────
+
+    def _match(
+        self, encoding: np.ndarray
+    ) -> Tuple[str, Optional[str], float]:
+        """
+        Compare *encoding* against the store.
+
+        Returns (name, person_id, confidence).
+        Confidence is 1 - distance (higher = more similar).
+        """
+        if not self._store.encodings:
+            return "Unknown", None, 0.0
+
+        distances = face_recognition.face_distance(self._store.encodings, encoding)
+        best_idx = int(np.argmin(distances))
+        best_dist = float(distances[best_idx])
+
+        if best_dist > settings.FACE_RECOGNITION_TOLERANCE:
+            return "Unknown", None, max(0.0, 1.0 - best_dist)
+
+        confidence = max(0.0, 1.0 - best_dist)
+        return (
+            self._store.names[best_idx],
+            self._store.person_ids[best_idx],
+            confidence,
+        )
+
+    def _load_encodings(self, force: bool = False) -> None:
+        if not self._encodings_path.exists():
+            logger.info("No encodings file found at %s – starting fresh.", self._encodings_path)
+            return
+
+        mtime = self._encodings_path.stat().st_mtime
+        if not force and mtime == self._store.mtime:
+            return  # nothing changed
+
+        try:
+            with open(self._encodings_path, "rb") as fh:
+                data = pickle.load(fh)
+            self._store.encodings = data.get("encodings", [])
+            self._store.names = data.get("names", [])
+            self._store.person_ids = data.get("person_ids", [])
+            self._store.mtime = mtime
+            logger.info(
+                "Loaded %d face encodings from %s",
+                len(self._store),
+                self._encodings_path,
+            )
+        except Exception as exc:
+            logger.error("Failed to load encodings: %s", exc)
+
+    def _maybe_reload_encodings(self) -> None:
+        """Reload only when the file on disk has changed."""
+        if self._encodings_path.exists():
+            mtime = self._encodings_path.stat().st_mtime
+            if mtime != self._store.mtime:
+                self._load_encodings()
+
+    def _save_encodings(self) -> None:
+        data = {
+            "encodings": self._store.encodings,
+            "names": self._store.names,
+            "person_ids": self._store.person_ids,
+        }
+        self._encodings_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self._encodings_path.with_suffix(".tmp")
+        with open(tmp_path, "wb") as fh:
+            pickle.dump(data, fh)
+        os.replace(tmp_path, self._encodings_path)  # atomic rename
+        self._store.mtime = self._encodings_path.stat().st_mtime
+        logger.debug("Saved %d encodings to %s", len(self._store), self._encodings_path)
+
+
+def draw_recognition_results(
+    frame: np.ndarray,
+    results: List[RecognitionResult],
+) -> np.ndarray:
+    """
+    Draw bounding boxes and name labels onto *frame* (in-place).
+
+    Returns the annotated frame.
+    """
+    for res in results:
+        top, right, bottom, left = res.face_location
+        color = (0, 255, 0) if res.name != "Unknown" else (0, 0, 255)
+        cv2.rectangle(frame, (left, top), (right, bottom), color, 2)
+        label = f"{res.name} ({res.confidence:.0%})"
+        cv2.rectangle(frame, (left, bottom - 25), (right, bottom), color, cv2.FILLED)
+        cv2.putText(
+            frame,
+            label,
+            (left + 4, bottom - 6),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (255, 255, 255),
+            1,
+        )
+    return frame

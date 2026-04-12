@@ -1,0 +1,87 @@
+"""
+Application settings loaded from environment variables or .env file.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import List
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Central configuration for the attendance system."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+    )
+
+    # ── Application ──────────────────────────────────────────────────────────
+    APP_NAME: str = "FaceAttend"
+    APP_VERSION: str = "1.0.0"
+    DEBUG: bool = False
+    SECRET_KEY: str = "change-me-in-production-use-a-long-random-string"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 8  # 8 hours
+
+    # ── Database ─────────────────────────────────────────────────────────────
+    DATABASE_URL: str = "sqlite+aiosqlite:///./data/attendance.db"
+
+    # ── Paths ─────────────────────────────────────────────────────────────────
+    BASE_DIR: Path = Path(__file__).resolve().parent.parent
+    DATA_DIR: Path = BASE_DIR / "data"
+    FACES_DIR: Path = DATA_DIR / "faces"
+    ENCODINGS_DIR: Path = DATA_DIR / "encodings"
+    REPORTS_DIR: Path = BASE_DIR / "reports" / "output"
+
+    # ── Face Recognition ─────────────────────────────────────────────────────
+    FACE_RECOGNITION_TOLERANCE: float = 0.55
+    FACE_DETECTION_MODEL: str = "hog"          # "hog" (CPU) or "cnn" (GPU)
+    FACE_UPSAMPLING: int = 1
+    ENCODINGS_FILE: str = "encodings.pkl"
+
+    # ── Attendance Logic ──────────────────────────────────────────────────────
+    ATTENDANCE_COOLDOWN_SECONDS: int = 30      # minimum gap between same-person events
+    MARK_IN_ON_ENTRY: bool = True
+    GESTURE_SIGNOUT_ENABLED: bool = True
+
+    # ── Gesture Detection ────────────────────────────────────────────────────
+    GESTURE_MIN_DETECTION_CONFIDENCE: float = 0.7
+    GESTURE_MIN_TRACKING_CONFIDENCE: float = 0.5
+    WAVE_FRAME_THRESHOLD: int = 12             # consecutive frames required
+
+    # ── Camera ───────────────────────────────────────────────────────────────
+    DEFAULT_FRAME_WIDTH: int = 640
+    DEFAULT_FRAME_HEIGHT: int = 480
+    DEFAULT_FPS: int = 15
+    CAMERA_RECONNECT_DELAY: int = 5            # seconds
+
+    # ── Alerts ───────────────────────────────────────────────────────────────
+    ALERT_UNKNOWN_FACE: bool = True
+    ALERT_EMAIL_ENABLED: bool = False
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    ALERT_EMAIL_FROM: str = ""
+    ALERT_EMAIL_TO: List[str] = []
+
+    # ── CORS ──────────────────────────────────────────────────────────────────
+    CORS_ORIGINS: List[str] = ["*"]
+
+    def ensure_dirs(self) -> None:
+        """Create required directories if they don't exist."""
+        for directory in (
+            self.DATA_DIR,
+            self.FACES_DIR,
+            self.ENCODINGS_DIR,
+            self.REPORTS_DIR,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()
+settings.ensure_dirs()
