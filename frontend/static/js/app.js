@@ -12,6 +12,17 @@ let wsConnections = {};  // camera_id → WebSocket
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 
+/** Escape a value for safe injection into innerHTML. */
+function esc(v) {
+  if (v == null) return '';
+  return String(v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function apiFetch(path, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (TOKEN) headers['Authorization'] = `Bearer ${TOKEN}`;
@@ -114,10 +125,10 @@ async function loadDashboard() {
     const tbody = document.getElementById('today-table-body');
     tbody.innerHTML = todayLogs.map(log => `
       <tr>
-        <td>${log.person_name || '?'}</td>
-        <td><span class="badge badge-${log.event}">${log.event}</span></td>
-        <td>${fmtTs(log.timestamp)}</td>
-        <td>${log.camera_name || '–'}</td>
+        <td>${esc(log.person_name) || '?'}</td>
+        <td><span class="badge badge-${esc(log.event)}">${esc(log.event)}</span></td>
+        <td>${esc(fmtTs(log.timestamp))}</td>
+        <td>${esc(log.camera_name) || '–'}</td>
         <td>${log.confidence != null ? (log.confidence * 100).toFixed(1) + '%' : '–'}</td>
       </tr>
     `).join('');
@@ -135,27 +146,27 @@ async function loadCameras() {
   grid.innerHTML = cameras.map(cam => `
     <div class="col-md-4">
       <div class="card bg-secondary p-3">
-        <div class="camera-card-live mb-2" id="live-${cam.id}">
-          <div class="text-center text-white-50 p-4" id="live-placeholder-${cam.id}">
+        <div class="camera-card-live mb-2" id="live-${esc(cam.id)}">
+          <div class="text-center text-white-50 p-4" id="live-placeholder-${esc(cam.id)}">
             <i class="bi bi-camera-video-off fs-2"></i>
             <div class="small mt-1">Stream not started</div>
           </div>
         </div>
-        <div class="fw-bold">${cam.name}</div>
-        <div class="text-white-50 small">${cam.zone || 'No zone'} · ${cam.location || 'No location'}</div>
-        <div class="text-white-50 small">Source: <code>${cam.source}</code></div>
-        <div class="text-white-50 small">${cam.fps} FPS · ${cam.width}×${cam.height}</div>
+        <div class="fw-bold">${esc(cam.name)}</div>
+        <div class="text-white-50 small">${esc(cam.zone) || 'No zone'} · ${esc(cam.location) || 'No location'}</div>
+        <div class="text-white-50 small">Source: <code>${esc(cam.source)}</code></div>
+        <div class="text-white-50 small">${esc(cam.fps)} FPS · ${esc(cam.width)}×${esc(cam.height)}</div>
         <div class="mt-1">
-          <span class="badge ${cam.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${cam.status}</span>
+          <span class="badge ${cam.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${esc(cam.status)}</span>
         </div>
         <div class="d-flex gap-2 mt-2">
-          <button class="btn btn-success btn-sm flex-fill" onclick="startCamera('${cam.id}')">
+          <button class="btn btn-success btn-sm flex-fill" onclick="startCamera('${esc(cam.id)}')">
             <i class="bi bi-play-fill"></i> Start
           </button>
-          <button class="btn btn-warning btn-sm flex-fill" onclick="stopCamera('${cam.id}')">
+          <button class="btn btn-warning btn-sm flex-fill" onclick="stopCamera('${esc(cam.id)}')">
             <i class="bi bi-stop-fill"></i> Stop
           </button>
-          <button class="btn btn-danger btn-sm" onclick="deleteCamera('${cam.id}')">
+          <button class="btn btn-danger btn-sm" onclick="deleteCamera('${esc(cam.id)}')">
             <i class="bi bi-trash"></i>
           </button>
         </div>
@@ -247,13 +258,13 @@ async function loadPersons() {
   const tbody = document.getElementById('persons-table-body');
   tbody.innerHTML = persons.map(p => `
     <tr>
-      <td>${p.name}</td>
-      <td>${p.employee_id || '–'}</td>
-      <td>${p.department || '–'}</td>
-      <td>${p.email || '–'}</td>
+      <td>${esc(p.name)}</td>
+      <td>${esc(p.employee_id) || '–'}</td>
+      <td>${esc(p.department) || '–'}</td>
+      <td>${esc(p.email) || '–'}</td>
       <td><span class="badge ${p.is_active ? 'bg-success' : 'bg-secondary'}">${p.is_active ? 'Active' : 'Inactive'}</span></td>
       <td>
-        <button class="btn btn-sm btn-danger" onclick="deletePerson('${p.id}')">
+        <button class="btn btn-sm btn-danger" onclick="deletePerson('${esc(p.id)}')">
           <i class="bi bi-trash"></i>
         </button>
       </td>
@@ -318,12 +329,12 @@ async function loadAttendance() {
   const tbody = document.getElementById('attendance-table-body');
   tbody.innerHTML = logs.map(log => `
     <tr>
-      <td>${log.person_name || '?'}</td>
-      <td><span class="badge badge-${log.event}">${log.event}</span></td>
-      <td>${fmtTs(log.timestamp)}</td>
-      <td>${log.camera_name || '–'}</td>
+      <td>${esc(log.person_name) || '?'}</td>
+      <td><span class="badge badge-${esc(log.event)}">${esc(log.event)}</span></td>
+      <td>${esc(fmtTs(log.timestamp))}</td>
+      <td>${esc(log.camera_name) || '–'}</td>
       <td>${log.confidence != null ? (log.confidence * 100).toFixed(1) + '%' : '–'}</td>
-      <td>${log.notes || ''}</td>
+      <td>${esc(log.notes) || ''}</td>
     </tr>
   `).join('');
 }
@@ -337,12 +348,12 @@ async function loadAlerts() {
   const tbody = document.getElementById('alerts-table-body');
   tbody.innerHTML = alerts.map(a => `
     <tr class="${a.is_acknowledged ? 'opacity-50' : ''}">
-      <td><span class="badge bg-warning text-dark">${a.alert_type}</span></td>
-      <td>${a.message}</td>
-      <td>${a.camera_id || '–'}</td>
-      <td>${fmtTs(a.created_at)}</td>
+      <td><span class="badge bg-warning text-dark">${esc(a.alert_type)}</span></td>
+      <td>${esc(a.message)}</td>
+      <td>${esc(a.camera_id) || '–'}</td>
+      <td>${esc(fmtTs(a.created_at))}</td>
       <td>
-        ${!a.is_acknowledged ? `<button class="btn btn-sm btn-outline-light" onclick="ackAlert('${a.id}')">Ack</button>` : '<span class="text-success small">Acked</span>'}
+        ${!a.is_acknowledged ? `<button class="btn btn-sm btn-outline-light" onclick="ackAlert('${esc(a.id)}')">Ack</button>` : '<span class="text-success small">Acked</span>'}
       </td>
     </tr>
   `).join('');
@@ -360,15 +371,14 @@ async function ackAlert(id) {
 // ── Reports ───────────────────────────────────────────────────────────────────
 
 async function downloadReport(format) {
+  // Validate format to prevent URL injection
+  const safeFormat = format === 'excel' ? 'excel' : 'pdf';
   const start = document.getElementById('report-start').value;
   const end = document.getElementById('report-end').value;
   if (!start || !end) { showToast('Please select a date range', 'warning'); return; }
-  const url = `${API}/reports/${format}?start=${start}&end=${end}`;
-  const a = document.createElement('a');
-  a.href = url;
-  // Pass token via URL (for downloads only – not ideal for prod, use cookie)
-  a.href = url;
-  // Fetch as blob to handle auth header
+  // Build URL from validated/typed inputs only (date inputs produce YYYY-MM-DD)
+  const url = `${API}/reports/${encodeURIComponent(safeFormat)}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+  // Fetch as blob to pass auth header
   try {
     const res = await fetch(url, { headers: { 'Authorization': `Bearer ${TOKEN}` } });
     if (!res.ok) throw new Error(await res.text());
@@ -376,7 +386,7 @@ async function downloadReport(format) {
     const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = blobUrl;
-    link.download = `attendance_${start}_${end}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+    link.download = `attendance_${start}_${end}.${safeFormat === 'excel' ? 'xlsx' : 'pdf'}`;
     link.click();
     URL.revokeObjectURL(blobUrl);
   } catch (e) { showToast(e.message, 'danger'); }

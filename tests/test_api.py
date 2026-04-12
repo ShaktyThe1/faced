@@ -13,14 +13,13 @@ from fastapi.testclient import TestClient
 def client():
     """Create a test client with an in-memory database."""
     import asyncio
+    import threading
+    from unittest.mock import AsyncMock, patch
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
     from app.models.database import Base
 
     # Create a dedicated in-memory engine for tests
-    test_engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-    )
+    test_engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     TestSessionLocal = async_sessionmaker(
         bind=test_engine,
         class_=AsyncSession,
@@ -29,11 +28,21 @@ def client():
         autocommit=False,
     )
 
-    async def _init():
-        async with test_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+    def _setup():
+        """Run DB setup in its own thread + event loop."""
+        loop = asyncio.new_event_loop()
+        try:
+            async def _init():
+                async with test_engine.begin() as conn:
+                    await conn.run_sync(Base.metadata.create_all)
+            loop.run_until_complete(_init())
+        finally:
+            loop.close()
 
-    asyncio.run(_init())
+    t = threading.Thread(target=_setup, daemon=True)
+    t.start()
+    t.join(timeout=10)
+    assert t.is_alive() is False, "DB setup timed out"
 
     async def override_get_db():
         async with TestSessionLocal() as session:
@@ -46,10 +55,13 @@ def client():
 
     from app.main import app
     from app.models.database import get_db
+
     app.dependency_overrides[get_db] = override_get_db
 
-    with TestClient(app) as c:
-        yield c
+    # Suppress the real init_db() in startup to avoid file-DB side effects
+    with patch("app.main.init_db", new_callable=AsyncMock):
+        with TestClient(app, raise_server_exceptions=True) as c:
+            yield c
 
     app.dependency_overrides.clear()
 
