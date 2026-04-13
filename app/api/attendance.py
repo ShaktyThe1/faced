@@ -29,6 +29,9 @@ def _to_out(log: AttendanceLog) -> AttendanceLogOut:
         event=log.event.value,
         timestamp=log.timestamp,
         confidence=log.confidence,
+        latitude=log.latitude,
+        longitude=log.longitude,
+        geo_zone_id=log.geo_zone_id,
         notes=log.notes,
     )
 

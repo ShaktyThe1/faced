@@ -95,6 +95,22 @@ class Settings(BaseSettings):
     # ── CORS ──────────────────────────────────────────────────────────────────
     CORS_ORIGINS: List[str] = ["*"]
 
+    # ── Geo-Fencing ──────────────────────────────────────────────────────────
+    GEO_FENCE_ENABLED: bool = True
+    GEO_FENCE_DEFAULT_RADIUS_METERS: float = 100.0
+    # Attendance from mobile devices requires being within a geo-zone
+    GEO_FENCE_ENFORCE_MOBILE: bool = True
+
+    # ── ONNX Edge Inference ──────────────────────────────────────────────────
+    ONNX_FACE_DETECTION_MODEL: str = ""
+    ONNX_FACE_RECOGNITION_MODEL: str = ""
+    # "cloud" = full dlib pipeline, "edge" = ONNX-only, "hybrid" = ONNX preferred
+    INFERENCE_MODE: str = "cloud"
+
+    # ── Edge Sync ────────────────────────────────────────────────────────────
+    EDGE_DEVICE_SYNC_ENABLED: bool = False
+    EDGE_SYNC_INTERVAL_SECONDS: int = 300
+
     def ensure_dirs(self) -> None:
         """Create required directories if they don't exist."""
         for directory in (

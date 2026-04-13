@@ -23,9 +23,34 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-}
       - ALERT_EMAIL_TO=${ALERT_EMAIL_TO:-}
+      - INFERENCE_MODE=${INFERENCE_MODE:-cloud}
+      - GEO_FENCE_ENABLED=${GEO_FENCE_ENABLED:-true}
+      - EDGE_DEVICE_SYNC_ENABLED=${EDGE_DEVICE_SYNC_ENABLED:-false}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # Edge device service – use for local deployment on Mac Mini M4 / Windows
+  # Uncomment and configure when deploying edge nodes.
+  # edge:
+  #   build:
+  #     context: ..
+  #     dockerfile: docker/Dockerfile.edge
+  #   ports:
+  #     - "8001:8000"
+  #   volumes:
+  #     - ../data:/app/data
+  #     - ../models:/app/models
+  #   environment:
+  #     - INFERENCE_MODE=edge
+  #     - ONNX_FACE_DETECTION_MODEL=models/face_detection.onnx
+  #     - ONNX_FACE_RECOGNITION_MODEL=models/face_recognition.onnx
+  #     - GEO_FENCE_ENABLED=true
+  #     - EDGE_DEVICE_SYNC_ENABLED=true
+  #     - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+  #     - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+  #     - ADMIN_PASSWORD=${ADMIN_PASSWORD:-changeme}
+  #   restart: unless-stopped

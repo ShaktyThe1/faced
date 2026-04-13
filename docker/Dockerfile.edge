@@ -1,0 +1,36 @@
+# Edge device Dockerfile – lightweight image for ONNX Runtime inference.
+# Compatible with: Mac (ARM64/Apple Silicon), Windows (x86_64), Linux (x86_64/ARM64).
+#
+# Usage:
+#   docker build -f docker/Dockerfile.edge -t faceattend-edge ..
+#   docker run -p 8000:8000 -v ./data:/app/data faceattend-edge
+#
+# For Apple Silicon (Mac Mini M4):
+#   docker build --platform linux/arm64 -f docker/Dockerfile.edge -t faceattend-edge ..
+
+FROM python:3.11-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install edge-only dependencies (no dlib/face_recognition required)
+COPY requirements-edge.txt .
+RUN pip install --no-cache-dir -r requirements-edge.txt
+
+COPY . .
+
+RUN mkdir -p data/faces data/encodings data/snapshots reports/output
+
+# Edge mode: use ONNX Runtime for inference
+ENV INFERENCE_MODE=edge
+ENV ONNX_FACE_DETECTION_MODEL=models/face_detection.onnx
+ENV ONNX_FACE_RECOGNITION_MODEL=models/face_recognition.onnx
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

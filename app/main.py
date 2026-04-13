@@ -14,10 +14,13 @@ from app.api import (
     attendance,
     alerts,
     cameras,
+    geo_zones,
+    mobile,
     persons,
     reports,
 )
 from app.api.auth_router import router as auth_router
+from app.api.edge_sync import router as edge_router
 from app.api.websocket import router as ws_router
 from app.models.database import init_db
 from config import settings
@@ -69,6 +72,9 @@ app.include_router(cameras.router, prefix=API_PREFIX)
 app.include_router(attendance.router, prefix=API_PREFIX)
 app.include_router(alerts.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)
+app.include_router(geo_zones.router, prefix=API_PREFIX)
+app.include_router(mobile.router, prefix=API_PREFIX)
+app.include_router(edge_router, prefix=API_PREFIX)
 app.include_router(ws_router)  # WebSocket routes don't get the /api prefix
 
 

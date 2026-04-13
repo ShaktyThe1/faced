@@ -43,6 +43,7 @@ class AlertType(str, enum.Enum):
     PERSON_IN_ZONE = "PERSON_IN_ZONE"
     GESTURE_SIGNOUT = "GESTURE_SIGNOUT"
     SPOOF_ATTEMPT = "SPOOF_ATTEMPT"
+    GEO_FENCE_VIOLATION = "GEO_FENCE_VIOLATION"
     SYSTEM = "SYSTEM"
 
 
@@ -91,6 +92,11 @@ class Camera(Base):
     source: Mapped[str] = mapped_column(String(500), nullable=False)  # 0, "rtsp://...", url
     zone: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     location: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    geo_zone_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("geo_zones.id"), nullable=True
+    )
     status: Mapped[CameraStatus] = mapped_column(
         Enum(CameraStatus), default=CameraStatus.INACTIVE
     )
@@ -105,6 +111,9 @@ class Camera(Base):
     )
     alerts: Mapped[List["Alert"]] = relationship(
         "Alert", back_populates="camera"
+    )
+    geo_zone: Mapped[Optional["GeoZone"]] = relationship(
+        "GeoZone", foreign_keys=[geo_zone_id]
     )
 
     def __repr__(self) -> str:
@@ -128,6 +137,11 @@ class AttendanceLog(Base):
     event: Mapped[AttendanceEvent] = mapped_column(Enum(AttendanceEvent), nullable=False)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=func.now(), nullable=False)
     confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    geo_zone_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("geo_zones.id"), nullable=True
+    )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     person: Mapped["Person"] = relationship("Person", back_populates="attendance_records")
@@ -160,3 +174,21 @@ class Alert(Base):
 
     def __repr__(self) -> str:
         return f"<Alert type={self.alert_type} ts={self.created_at}>"
+
+
+class GeoZone(Base):
+    """Geographic zone for geo-fenced attendance."""
+
+    __tablename__ = "geo_zones"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    radius_meters: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+    def __repr__(self) -> str:
+        return f"<GeoZone id={self.id} name={self.name} ({self.latitude}, {self.longitude})>"
