@@ -16,6 +16,15 @@ mediapipe==0.10.11
 # but slower for large numbers of registered persons.
 # faiss-cpu==1.8.0
 
+# Optional: ONNX Runtime for edge/hybrid inference (install for edge deployment).
+# Without it the system uses the default dlib-based face_recognition pipeline.
+# Pick the right variant for your platform:
+#   onnxruntime>=1.17.0               (CPU, all platforms)
+#   onnxruntime-silicon>=1.17.0        (Apple Silicon – Mac Mini M4)
+#   onnxruntime-directml>=1.17.0       (Windows GPU via DirectML)
+#   onnxruntime-gpu>=1.17.0            (NVIDIA CUDA)
+# onnxruntime>=1.17.0
+
 # Database
 sqlalchemy==2.0.29
 aiosqlite==0.20.0
@@ -44,3 +53,4 @@ schedule==1.2.1
 pytest==8.2.0
 pytest-asyncio==0.23.6
 pytest-cov==5.0.0
+pytest-timeout==2.3.1

@@ -1,6 +1,6 @@
 FROM python:3.11-slim
 
-# System deps for dlib/face_recognition + OpenCV
+# System deps for dlib/face_recognition + OpenCV + ONNX Runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libboost-python-dev \
     libgl1 \
     libglib2.0-0 \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
