@@ -19,7 +19,7 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-# Earth's mean radius in metres
+# Earth's mean radius in meters
 _EARTH_RADIUS_M = 6_371_000.0
 
 
@@ -36,7 +36,7 @@ def haversine_distance(
 
     Returns
     -------
-    Distance in **metres**.
+    Distance in **meters**.
     """
     lat1_r, lon1_r = math.radians(lat1), math.radians(lon1)
     lat2_r, lon2_r = math.radians(lat2), math.radians(lon2)
@@ -87,7 +87,7 @@ class GeoFenceService:
 
         Returns
         -------
-        (is_inside, zone_id, distance_metres)
+        (is_inside, zone_id, distance_meters)
         """
         if not settings.GEO_FENCE_ENABLED:
             return True, None, 0.0

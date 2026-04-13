@@ -45,6 +45,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mobile", tags=["mobile"])
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    """Ensure a datetime has UTC timezone info."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 @router.get("/dashboard", response_model=DashboardSummary)
 async def dashboard(
     db: AsyncSession = Depends(get_db),
@@ -387,9 +394,11 @@ async def attendance_summary(
             elif log.event == AttendanceEvent.OUT:
                 last_out = log.timestamp
                 if current_in_ts:
-                    in_ts = current_in_ts.replace(tzinfo=timezone.utc) if current_in_ts.tzinfo is None else current_in_ts
-                    out_ts = log.timestamp.replace(tzinfo=timezone.utc) if log.timestamp.tzinfo is None else log.timestamp
-                    total_seconds += (out_ts - in_ts).total_seconds()
+                    in_ts = _ensure_utc(current_in_ts)
+                    out_ts = _ensure_utc(log.timestamp)
+                    delta = (out_ts - in_ts).total_seconds()
+                    if delta > 0:
+                        total_seconds += delta
                     current_in_ts = None
 
         # Determine current status

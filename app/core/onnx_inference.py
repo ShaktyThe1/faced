@@ -199,7 +199,7 @@ class ONNXFaceEncoder:
     Face encoding (embedding) using an ONNX model.
 
     Generates 128-d or 512-d face embeddings compatible with the existing
-    vector index for nearest-neighbour matching.
+    vector index for nearest-neighbor matching.
     """
 
     def __init__(self, model_path: Optional[str] = None) -> None:
@@ -220,7 +220,7 @@ class ONNXFaceEncoder:
 
         Parameters
         ----------
-        bgr_frame : Full image in BGR colour space.
+        bgr_frame : Full image in BGR color space.
         face_locations : List of (top, right, bottom, left) bounding boxes.
 
         Returns
