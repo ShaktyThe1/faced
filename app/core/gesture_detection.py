@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import pathlib
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Deque, Dict, Optional, Tuple
@@ -27,11 +28,20 @@ try:
 except ImportError:  # pragma: no cover
     _CV2_AVAILABLE = False
 
+_MEDIAPIPE_AVAILABLE = False
+_USE_LEGACY_API = False
+
 try:
     import mediapipe as mp
-    _MEDIAPIPE_AVAILABLE = True
+    # mediapipe >= 0.10.14 uses the Tasks API (mp.tasks.vision)
+    if hasattr(mp, "solutions") and hasattr(mp.solutions, "hands"):
+        _MEDIAPIPE_AVAILABLE = True
+        _USE_LEGACY_API = True
+    elif hasattr(mp, "tasks"):
+        _MEDIAPIPE_AVAILABLE = True
+        _USE_LEGACY_API = False
 except ImportError:  # pragma: no cover
-    _MEDIAPIPE_AVAILABLE = False
+    pass
 
 from config import settings
 
@@ -43,6 +53,9 @@ _WAVE_REVERSALS_REQUIRED = 4
 _WAVE_WINDOW_SIZE = 30
 # Minimum X movement (fraction of frame width) per segment to count
 _MIN_MOVEMENT_FRACTION = 0.03
+
+# Path to the downloaded hand_landmarker.task model
+_MODEL_PATH = pathlib.Path(settings.DATA_DIR) / "models" / "hand_landmarker.task"
 
 
 class Gesture(str, Enum):
@@ -74,25 +87,62 @@ class GestureDetector:
     """
 
     def __init__(self) -> None:
+        self._hands = None            # legacy API handle
+        self._hand_landmarker = None  # new Tasks API handle
+        self._mp_drawing = None
+        self._mp_hands_module = None
+
         if not _MEDIAPIPE_AVAILABLE:
             logger.warning(
                 "mediapipe is not installed – gesture detection disabled."
             )
-            self._hands = None
             return
 
-        _mp_hands = mp.solutions.hands  # type: ignore[attr-defined]
-        self._hands = _mp_hands.Hands(
-            static_image_mode=False,
-            max_num_hands=1,
-            min_detection_confidence=settings.GESTURE_MIN_DETECTION_CONFIDENCE,
-            min_tracking_confidence=settings.GESTURE_MIN_TRACKING_CONFIDENCE,
-        )
-        self._mp_drawing = mp.solutions.drawing_utils  # type: ignore[attr-defined]
-        self._mp_hands_module = _mp_hands
+        if _USE_LEGACY_API:
+            # mediapipe < 0.10.14 with mp.solutions
+            _mp_hands = mp.solutions.hands  # type: ignore[attr-defined]
+            self._hands = _mp_hands.Hands(
+                static_image_mode=False,
+                max_num_hands=1,
+                min_detection_confidence=settings.GESTURE_MIN_DETECTION_CONFIDENCE,
+                min_tracking_confidence=settings.GESTURE_MIN_TRACKING_CONFIDENCE,
+            )
+            self._mp_drawing = mp.solutions.drawing_utils  # type: ignore[attr-defined]
+            self._mp_hands_module = _mp_hands
+        else:
+            # mediapipe >= 0.10.14 – Tasks API
+            if not _MODEL_PATH.exists():
+                logger.warning(
+                    "Hand landmarker model not found at %s – gesture detection disabled. "
+                    "Download from https://storage.googleapis.com/mediapipe-models/"
+                    "hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task",
+                    _MODEL_PATH,
+                )
+                return
+            try:
+                BaseOptions = mp.tasks.BaseOptions
+                HandLandmarker = mp.tasks.vision.HandLandmarker
+                HandLandmarkerOptions = mp.tasks.vision.HandLandmarkerOptions
+                VisionRunningMode = mp.tasks.vision.RunningMode
+
+                options = HandLandmarkerOptions(
+                    base_options=BaseOptions(model_asset_path=str(_MODEL_PATH)),
+                    running_mode=VisionRunningMode.VIDEO,
+                    num_hands=1,
+                    min_hand_detection_confidence=settings.GESTURE_MIN_DETECTION_CONFIDENCE,
+                    min_tracking_confidence=settings.GESTURE_MIN_TRACKING_CONFIDENCE,
+                )
+                self._hand_landmarker = HandLandmarker.create_from_options(options)
+                logger.info("Gesture detection enabled (Tasks API, model: %s)", _MODEL_PATH.name)
+            except Exception as exc:
+                logger.warning("Failed to initialise hand landmarker: %s", exc)
+                self._hand_landmarker = None
+                return
 
         # Per-stream gesture state
         self._states: Dict[str, GestureState] = {}
+        # Frame counter for Tasks API VIDEO mode (needs monotonic timestamps)
+        self._frame_ts_ms: int = 0
 
     # ── Public API ─────────────────────────────────────────────────────────
 
@@ -104,35 +154,63 @@ class GestureDetector:
 
         Returns (Gesture, annotated_frame).
         """
-        if self._hands is None:
+        if self._hands is None and self._hand_landmarker is None:
             return Gesture.NONE, bgr_frame
 
         state = self._states.setdefault(camera_id, GestureState())
-
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)  # type: ignore[name-defined]
-        results = self._hands.process(rgb)
-
         annotated = bgr_frame.copy()
 
-        if not results.multi_hand_landmarks:
-            # No hand visible – reset wave tracking
-            state.wrist_x_history.clear()
-            state.wave_confirmed_frames = 0
+        wrist_x: Optional[float] = None
+
+        if self._hands is not None:
+            # Legacy mp.solutions API
+            rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+            results = self._hands.process(rgb)
+
+            if not results.multi_hand_landmarks:
+                state.wrist_x_history.clear()
+                state.wave_confirmed_frames = 0
+                return Gesture.NONE, annotated
+
+            hand_landmarks = results.multi_hand_landmarks[0]
+            if self._mp_drawing and self._mp_hands_module:
+                self._mp_drawing.draw_landmarks(
+                    annotated,
+                    hand_landmarks,
+                    self._mp_hands_module.HAND_CONNECTIONS,
+                )
+            wrist_x = hand_landmarks.landmark[0].x
+
+        elif self._hand_landmarker is not None:
+            # New Tasks API (VIDEO mode)
+            rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            self._frame_ts_ms += 33  # ~30 fps monotonic timestamp
+            try:
+                result = self._hand_landmarker.detect_for_video(mp_image, self._frame_ts_ms)
+            except Exception:
+                return Gesture.NONE, annotated
+
+            if not result.hand_landmarks:
+                state.wrist_x_history.clear()
+                state.wave_confirmed_frames = 0
+                return Gesture.NONE, annotated
+
+            hand_lms = result.hand_landmarks[0]
+            wrist_x = hand_lms[0].x  # wrist is landmark 0
+
+            # Draw landmarks on the annotated frame
+            h, w = bgr_frame.shape[:2]
+            for lm in hand_lms:
+                cx, cy = int(lm.x * w), int(lm.y * h)
+                cv2.circle(annotated, (cx, cy), 3, (0, 255, 0), -1)
+
+        if wrist_x is None:
             return Gesture.NONE, annotated
-
-        # Use the first detected hand
-        hand_landmarks = results.multi_hand_landmarks[0]
-        self._mp_drawing.draw_landmarks(
-            annotated,
-            hand_landmarks,
-            self._mp_hands_module.HAND_CONNECTIONS,
-        )
-
-        h, w = bgr_frame.shape[:2]
-        wrist_x = hand_landmarks.landmark[0].x  # normalised 0–1
 
         state.wrist_x_history.append(wrist_x)
 
+        h, w = bgr_frame.shape[:2]
         gesture = self._classify_wave(state, w)
         return gesture, annotated
 

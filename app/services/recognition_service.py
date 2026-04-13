@@ -81,7 +81,15 @@ class ProcessingWorker:
             if frame is None:
                 continue
 
-            await self._process_frame(frame)
+            try:
+                await self._process_frame(frame)
+            except Exception as exc:
+                logger.error(
+                    "Processing error for camera %s: %s", self.camera_id, exc,
+                    exc_info=True,
+                )
+                # Brief pause to avoid a tight error loop, then continue
+                await asyncio.sleep(1)
 
         logger.info("Processing worker stopped for camera %s", self.camera_id)
 

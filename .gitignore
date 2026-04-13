@@ -50,6 +50,8 @@ logs/
 # Face data / encodings (sensitive)
 data/encodings/
 data/faces/
+data/snapshots/
+data/models/
 *.pickle
 *.pkl
 

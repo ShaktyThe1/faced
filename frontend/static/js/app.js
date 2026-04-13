@@ -236,6 +236,18 @@ function connectLiveStream(cameraId) {
     const container = document.getElementById(`live-${cameraId}`);
     if (!container) { ws.close(); return; }
 
+    // Handle reconnecting status (no frame data)
+    if (data.status === 'reconnecting' || !data.frame) {
+      let placeholder = document.getElementById(`live-placeholder-${cameraId}`);
+      if (!placeholder) {
+        container.innerHTML = `<div class="text-center text-white-50 p-4" id="live-placeholder-${cameraId}">
+          <i class="bi bi-arrow-repeat fs-2 spin"></i>
+          <div class="small mt-1">Reconnecting to camera...</div>
+        </div>`;
+      }
+      return;
+    }
+
     let img = container.querySelector('img');
     if (!img) {
       container.innerHTML = '';
@@ -252,7 +264,16 @@ function connectLiveStream(cameraId) {
     if (ol) ol.textContent = data.faces.map(f => `${f.name} (${(f.confidence*100).toFixed(0)}%)`).join(', ');
   };
 
-  ws.onerror = () => showToast(`Stream error for camera ${cameraId}`, 'warning');
+  ws.onerror = () => {};  // onclose handles reconnection
+
+  ws.onclose = () => {
+    delete wsConnections[cameraId];
+    // Auto-reconnect after 2 seconds if the container still exists (camera page is still open)
+    const container = document.getElementById(`live-${cameraId}`);
+    if (container && document.getElementById('section-cameras') && !document.getElementById('section-cameras').classList.contains('d-none')) {
+      setTimeout(() => connectLiveStream(cameraId), 2000);
+    }
+  };
 }
 
 // ── Persons ───────────────────────────────────────────────────────────────────

@@ -121,24 +121,50 @@ class CameraStream:
 
     def _capture_loop(self) -> None:
         interval = 1.0 / self.fps
+        consecutive_failures = 0
+        max_backoff = 30  # seconds
 
         while not self._stop_event.is_set():
             if self._cap is None or not self._cap.isOpened():
                 self._open_capture()
                 if self._cap is None:
-                    # wait before retrying
-                    self._stop_event.wait(settings.CAMERA_RECONNECT_DELAY)
+                    # Exponential backoff: 5s, 10s, 20s, 30s (capped)
+                    delay = min(settings.CAMERA_RECONNECT_DELAY * (2 ** consecutive_failures), max_backoff)
+                    consecutive_failures += 1
+                    logger.info(
+                        "Camera %s: reconnecting in %ds (attempt %d)",
+                        self.camera_id, delay, consecutive_failures,
+                    )
+                    self._stop_event.wait(delay)
                     continue
+                else:
+                    consecutive_failures = 0  # reset on successful open
 
             t0 = time.monotonic()
-            ret, frame = self._cap.read()
+            try:
+                ret, frame = self._cap.read()
+            except Exception as exc:
+                logger.warning("Camera %s: read exception: %s", self.camera_id, exc)
+                ret, frame = False, None
+
             if not ret or frame is None:
-                logger.warning("Camera %s: failed to read frame.", self.camera_id)
                 self.stats.errors += 1
-                self._cap.release()
+                consecutive_failures += 1
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
                 self._cap = None
+                # Brief wait before reconnect
+                delay = min(settings.CAMERA_RECONNECT_DELAY * (2 ** min(consecutive_failures, 4)), max_backoff)
+                logger.warning(
+                    "Camera %s: frame read failed, reconnecting in %ds.",
+                    self.camera_id, delay,
+                )
+                self._stop_event.wait(delay)
                 continue
 
+            consecutive_failures = 0
             self.stats.frames_read += 1
             self.stats.last_frame_ts = time.time()
 
@@ -164,7 +190,14 @@ class CameraStream:
     def _open_capture(self) -> None:
         try:
             src = int(self.source) if str(self.source).isdigit() else self.source
-            cap = cv2.VideoCapture(src)
+            # For RTSP streams: use TCP transport and set timeouts
+            if isinstance(src, str) and src.startswith("rtsp"):
+                cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG)
+                # Prefer TCP for reliable LAN streaming
+                cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 15000)
+                cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000)
+            else:
+                cap = cv2.VideoCapture(src)
             if not cap.isOpened():
                 logger.error("Camera %s: cannot open source '%s'.", self.camera_id, self.source)
                 self.stats.errors += 1
@@ -173,6 +206,8 @@ class CameraStream:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             cap.set(cv2.CAP_PROP_FPS, self.fps)
+            # Reduce RTSP buffer to avoid stale frames
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             self._cap = cap
             logger.info("Camera %s: opened source '%s'.", self.camera_id, self.source)
         except Exception as exc:
