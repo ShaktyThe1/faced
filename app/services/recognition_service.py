@@ -91,6 +91,27 @@ class ProcessingWorker:
 
         async with AsyncSessionLocal() as db:
             for res in results:
+                # ── Liveness gate ────────────────────────────────────────────
+                if not res.is_live:
+                    logger.warning(
+                        "Spoof/liveness failure: person=%s score=%.2f cam=%s",
+                        res.name, res.liveness_score, self.camera_id,
+                    )
+                    if self._alert_callback:
+                        snapshot = self._snapshot(frame)
+                        await self._alert_callback(
+                            "SPOOF_ATTEMPT",
+                            person_id=res.person_id,
+                            camera_id=self.camera_id,
+                            message=(
+                                f"Liveness check failed for '{res.name}' "
+                                f"(score={res.liveness_score:.2f})"
+                            ),
+                            snapshot=snapshot,
+                            db=db,
+                        )
+                    continue  # do NOT mark attendance for spoofed faces
+
                 if res.person_id is None:
                     # Unknown face – trigger alert
                     if settings.ALERT_UNKNOWN_FACE and self._alert_callback:
@@ -119,14 +140,16 @@ class ProcessingWorker:
             if settings.GESTURE_SIGNOUT_ENABLED:
                 gesture, _ = self._gesture_detector.process_frame(frame, self.camera_id)
                 if gesture == Gesture.WAVE:
-                    # Attribute the wave to the most-recently-seen person
-                    if results and results[0].person_id:
+                    # Attribute the wave to the most-recently-seen live person
+                    live_results = [r for r in results if r.is_live and r.person_id]
+                    if live_results:
+                        best = live_results[0]
                         await attendance_engine.mark(
                             db,
-                            person_id=results[0].person_id,
+                            person_id=best.person_id,
                             camera_id=self.camera_id,
                             event=AttendanceEvent.OUT,
-                            confidence=results[0].confidence,
+                            confidence=best.confidence,
                             notes="Gesture sign-out (wave)",
                         )
 

@@ -69,6 +69,24 @@ class Settings(BaseSettings):
     ALERT_EMAIL_FROM: str = ""
     ALERT_EMAIL_TO: List[str] = []
 
+    # ── Liveness / Anti-Spoofing ──────────────────────────────────────────────
+    LIVENESS_ENABLED: bool = True
+    # Laplacian variance threshold: faces below this value are flagged as spoof.
+    # Tune higher (e.g. 80) in high-noise environments, lower (e.g. 20) to reduce
+    # false positives on legitimate low-resolution cameras.
+    LIVENESS_LAPLACIAN_THRESHOLD: float = 40.0
+    # Optional path to an ONNX binary-classifier model (input: 64×64 BGR face crop,
+    # output: float score in [0,1] where >0.5 means live).  Leave empty to use the
+    # heuristic only.
+    LIVENESS_MODEL_PATH: str = ""
+
+    # ── Vector Index (face matching) ──────────────────────────────────────────
+    # When faiss-cpu is installed, use FAISS for O(n) nearest-neighbour search
+    # with SIMD vectorisation, which is significantly faster in practice than
+    # the pure-numpy linear scan.
+    # Set to False to force the linear fallback even if FAISS is available.
+    VECTOR_INDEX_USE_FAISS: bool = True
+
     # ── CORS ──────────────────────────────────────────────────────────────────
     CORS_ORIGINS: List[str] = ["*"]
 

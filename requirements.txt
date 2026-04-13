@@ -11,6 +11,11 @@ Pillow==12.1.1
 face-recognition==1.3.0
 mediapipe==0.10.11
 
+# Optional: faster face matching (install faiss-cpu for O(n·SIMD) nearest-neighbour search).
+# Without it the system falls back to a pure-numpy linear scan which is still correct
+# but slower for large numbers of registered persons.
+# faiss-cpu==1.8.0
+
 # Database
 sqlalchemy==2.0.29
 aiosqlite==0.20.0
