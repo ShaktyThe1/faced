@@ -19,8 +19,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Deque, Dict, Optional, Tuple
 
-import cv2
 import numpy as np
+
+try:
+    import cv2 as cv2 # type: ignore[import]
+    _CV2_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    _CV2_AVAILABLE = False
 
 try:
     import mediapipe as mp
@@ -104,7 +109,7 @@ class GestureDetector:
 
         state = self._states.setdefault(camera_id, GestureState())
 
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)  # type: ignore[name-defined]
         results = self._hands.process(rgb)
 
         annotated = bgr_frame.copy()

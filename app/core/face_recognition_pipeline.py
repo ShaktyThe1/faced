@@ -28,8 +28,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import cv2
-import face_recognition
+try:
+    import cv2  # type: ignore[import]
+    _CV2_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    _CV2_AVAILABLE = False
+
+try:
+    import face_recognition  # type: ignore[import]
+    _FACE_RECOGNITION_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    _FACE_RECOGNITION_AVAILABLE = False
+
 import numpy as np
 
 from config import settings
@@ -45,6 +55,8 @@ class RecognitionResult:
     name: str                                  # "Unknown" if not recognised
     person_id: Optional[str]                   # None if unknown
     confidence: float                          # 0.0 – 1.0 (1 = perfect match)
+    is_live: bool = True                       # False → likely spoof / replay
+    liveness_score: float = 1.0               # heuristic score (higher = more live)
 
 
 @dataclass
@@ -74,6 +86,12 @@ class FaceRecognitionPipeline:
         self._store = EncodingsStore()
         self._encodings_path = settings.ENCODINGS_DIR / settings.ENCODINGS_FILE
         self._load_encodings()
+
+        # Lazy import to keep circular-dependency risk low
+        from app.core.liveness import LivenessChecker
+        from app.core.vector_index import build_index
+        self._liveness = LivenessChecker()
+        self._index = build_index(self._store)
 
     # ── Public API ─────────────────────────────────────────────────────────
 
@@ -110,12 +128,18 @@ class FaceRecognitionPipeline:
         results: List[RecognitionResult] = []
         for location, encoding in zip(locations, encodings):
             name, person_id, confidence = self._match(encoding)
+
+            # Liveness check on the face region of interest
+            is_live, liveness_score = self._liveness.check(bgr_frame, location)
+
             results.append(
                 RecognitionResult(
                     face_location=location,
                     name=name,
                     person_id=person_id,
                     confidence=confidence,
+                    is_live=is_live,
+                    liveness_score=liveness_score,
                 )
             )
         return results
@@ -185,7 +209,7 @@ class FaceRecognitionPipeline:
         self, encoding: np.ndarray
     ) -> Tuple[str, Optional[str], float]:
         """
-        Compare *encoding* against the store.
+        Compare *encoding* against the store using the vector index.
 
         Returns (name, person_id, confidence).
         Confidence is 1 - distance (higher = more similar).
@@ -193,9 +217,7 @@ class FaceRecognitionPipeline:
         if not self._store.encodings:
             return "Unknown", None, 0.0
 
-        distances = face_recognition.face_distance(self._store.encodings, encoding)
-        best_idx = int(np.argmin(distances))
-        best_dist = float(distances[best_idx])
+        best_idx, best_dist = self._index.search(encoding)
 
         if best_dist > settings.FACE_RECOGNITION_TOLERANCE:
             return "Unknown", None, max(0.0, 1.0 - best_dist)
@@ -223,6 +245,10 @@ class FaceRecognitionPipeline:
             self._store.names = data.get("names", [])
             self._store.person_ids = data.get("person_ids", [])
             self._store.mtime = mtime
+            # Rebuild the vector index after loading new encodings
+            if hasattr(self, "_index"):
+                from app.core.vector_index import build_index
+                self._index = build_index(self._store)
             logger.info(
                 "Loaded %d face encodings from %s",
                 len(self._store),
@@ -250,6 +276,9 @@ class FaceRecognitionPipeline:
             pickle.dump(data, fh)
         os.replace(tmp_path, self._encodings_path)  # atomic rename
         self._store.mtime = self._encodings_path.stat().st_mtime
+        # Rebuild vector index to reflect new encodings
+        from app.core.vector_index import build_index
+        self._index = build_index(self._store)
         logger.debug("Saved %d encodings to %s", len(self._store), self._encodings_path)
 
 
@@ -262,11 +291,20 @@ def draw_recognition_results(
 
     Returns the annotated frame.
     """
+    if not _CV2_AVAILABLE:
+        return frame
     for res in results:
         top, right, bottom, left = res.face_location
-        color = (0, 255, 0) if res.name != "Unknown" else (0, 0, 255)
+        if not res.is_live:
+            color = (0, 165, 255)  # orange for spoof
+        elif res.name != "Unknown":
+            color = (0, 255, 0)    # green for known live
+        else:
+            color = (0, 0, 255)    # red for unknown
         cv2.rectangle(frame, (left, top), (right, bottom), color, 2)
         label = f"{res.name} ({res.confidence:.0%})"
+        if not res.is_live:
+            label += " [SPOOF?]"
         cv2.rectangle(frame, (left, bottom - 25), (right, bottom), color, cv2.FILLED)
         cv2.putText(
             frame,

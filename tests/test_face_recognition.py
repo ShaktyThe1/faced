@@ -149,3 +149,35 @@ class TestFaceRecognitionPipeline:
             results = self.pipeline.process_frame(_blank_frame())
 
         assert 0.0 <= results[0].confidence <= 1.0
+
+    def test_result_has_liveness_fields(self):
+        """RecognitionResult carries is_live and liveness_score fields."""
+        location = (50, 150, 150, 50)
+        enc = _random_encoding()
+
+        with patch("face_recognition.face_locations", return_value=[location]), \
+             patch("face_recognition.face_encodings", return_value=[enc]), \
+             patch("face_recognition.face_distance", return_value=np.array([0.8])):
+            results = self.pipeline.process_frame(_blank_frame())
+
+        assert len(results) == 1
+        assert hasattr(results[0], "is_live")
+        assert hasattr(results[0], "liveness_score")
+        assert isinstance(results[0].is_live, bool)
+        assert 0.0 <= results[0].liveness_score <= 1.0
+
+    def test_liveness_disabled_always_live(self):
+        """When LIVENESS_ENABLED=False every face reports is_live=True."""
+        from unittest.mock import patch as _patch
+        location = (50, 150, 150, 50)
+        enc = _random_encoding()
+
+        with _patch("config.settings.LIVENESS_ENABLED", False), \
+             patch("face_recognition.face_locations", return_value=[location]), \
+             patch("face_recognition.face_encodings", return_value=[enc]), \
+             patch("face_recognition.face_distance", return_value=np.array([0.8])):
+            results = self.pipeline.process_frame(_blank_frame())
+
+        assert results[0].is_live is True
+        assert results[0].liveness_score == 1.0
+
