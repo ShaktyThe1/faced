@@ -17,6 +17,7 @@ CameraManager:
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import threading
 import time
@@ -93,10 +94,15 @@ class CameraStream:
     def stop(self) -> None:
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=5)
-        if self._cap:
-            self._cap.release()
-            self._cap = None
+            self._thread.join(timeout=8)
+        # Ensure capture is fully released (thread may have already released it)
+        cap = self._cap
+        self._cap = None
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
         self.is_running = False
         logger.info("Camera stream stopped: id=%s", self.camera_id)
 
@@ -192,6 +198,8 @@ class CameraStream:
             src = int(self.source) if str(self.source).isdigit() else self.source
             # For RTSP streams: use TCP transport and set timeouts
             if isinstance(src, str) and src.startswith("rtsp"):
+                # Force TCP transport via environment variable (avoids FFmpeg threading issues)
+                os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
                 cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG)
                 # Prefer TCP for reliable LAN streaming
                 cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 15000)
@@ -237,8 +245,11 @@ class CameraManager:
     ) -> CameraStream:
         with self._lock:
             if camera_id in self._streams:
-                logger.warning("Camera %s already registered, restarting.", camera_id)
-                self._streams[camera_id].stop()
+                old = self._streams.pop(camera_id)
+                logger.warning("Camera %s already registered, stopping old stream.", camera_id)
+                old.stop()
+                # Give FFmpeg time to fully release resources
+                time.sleep(1)
 
             stream = CameraStream(
                 camera_id=camera_id,

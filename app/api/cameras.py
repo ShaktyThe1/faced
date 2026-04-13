@@ -95,6 +95,11 @@ async def start_camera(
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
+    # Stop any existing worker before starting a new one
+    old_worker = _workers.pop(camera_id, None)
+    if old_worker:
+        old_worker.stop()
+
     camera_manager.add_camera(
         camera_id=camera_id,
         source=camera.source,
