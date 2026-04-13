@@ -4,6 +4,7 @@ FaceAttend – FastAPI Application Entry Point
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,12 +28,27 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ── Startup ───────────────────────────────────────────────────────────
+    logger.info("Starting %s v%s", settings.APP_NAME, settings.APP_VERSION)
+    await init_db()
+    logger.info("Database initialised.")
+    yield
+    # ── Shutdown ──────────────────────────────────────────────────────────
+    from app.core.camera_stream import camera_manager
+    camera_manager.stop_all()
+    logger.info("All camera streams stopped.")
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Face Recognition-based Attendance Management System",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
+    lifespan=lifespan,
 )
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
@@ -65,20 +81,5 @@ async def health_check():
 # ── Static Frontend (catch-all – must come last) ─────────────────────────────
 try:
     app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
-except Exception:
+except (FileNotFoundError, RuntimeError):
     logger.warning("Frontend static files not found – skipping static mount.")
-
-
-# ── Startup / Shutdown ────────────────────────────────────────────────────────
-@app.on_event("startup")
-async def on_startup():
-    logger.info("Starting %s v%s", settings.APP_NAME, settings.APP_VERSION)
-    await init_db()
-    logger.info("Database initialised.")
-
-
-@app.on_event("shutdown")
-async def on_shutdown():
-    from app.core.camera_stream import camera_manager
-    camera_manager.stop_all()
-    logger.info("All camera streams stopped.")

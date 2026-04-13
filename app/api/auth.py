@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
-# Hard-coded admin credentials – override via env vars in production
-_ADMIN_USERNAME = "admin"
-_ADMIN_PASSWORD = "changeme"  # noqa: S105 (placeholder)
+# Admin credentials – override via ADMIN_USERNAME / ADMIN_PASSWORD env vars
+_ADMIN_USERNAME = settings.ADMIN_USERNAME
+_ADMIN_PASSWORD = settings.ADMIN_PASSWORD
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
