@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 8  # 8 hours
 
+    # ── Admin credentials ────────────────────────────────────────────────────
+    # Override via ADMIN_USERNAME / ADMIN_PASSWORD environment variables.
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = "changeme"  # noqa: S105
+
     # ── Database ─────────────────────────────────────────────────────────────
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/attendance.db"
 

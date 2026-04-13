@@ -14,6 +14,7 @@ from app.api.schemas import CameraCreate, CameraOut, CameraUpdate
 from app.core.camera_stream import camera_manager
 from app.models import Camera, CameraStatus
 from app.models.database import get_db
+from app.services.alert_service import alert_service
 from app.services.recognition_service import ProcessingWorker
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
@@ -103,7 +104,7 @@ async def start_camera(
         auto_start=True,
     )
 
-    worker = ProcessingWorker(camera_id=camera_id)
+    worker = ProcessingWorker(camera_id=camera_id, alert_callback=alert_service.trigger)
     worker.start()
     _workers[camera_id] = worker
 

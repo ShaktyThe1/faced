@@ -13,6 +13,8 @@ services:
     environment:
       - DATABASE_URL=sqlite+aiosqlite:///./data/attendance.db
       - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-changeme}
       - DEBUG=${DEBUG:-false}
       - ALERT_EMAIL_ENABLED=${ALERT_EMAIL_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}

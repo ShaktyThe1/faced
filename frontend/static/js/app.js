@@ -91,6 +91,11 @@ function showSection(name) {
     document.getElementById(`section-${s}`).classList.toggle('d-none', s !== name);
     document.getElementById(`nav-${s}`).classList.toggle('active', s !== name ? false : true);
   });
+  // Close WebSocket connections when navigating away from cameras
+  if (name !== 'cameras') {
+    Object.values(wsConnections).forEach(ws => ws.close());
+    wsConnections = {};
+  }
   const loaders = { dashboard: loadDashboard, cameras: loadCameras, persons: loadPersons,
                     attendance: loadAttendance, alerts: loadAlerts };
   if (loaders[name]) loaders[name]();

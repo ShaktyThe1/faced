@@ -83,6 +83,10 @@ async def delete_person(
         raise HTTPException(status_code=404, detail="Person not found")
     # Remove face encodings
     _pipeline.remove_person(person_id)
+    # Remove photo directory if it exists
+    photo_dir = settings.FACES_DIR / person_id
+    if photo_dir.exists():
+        shutil.rmtree(photo_dir)
     await db.delete(person)
 
 
@@ -104,8 +108,15 @@ async def upload_photo(
     photo_dir.mkdir(parents=True, exist_ok=True)
     photo_path = photo_dir / f"photo{suffix}"
 
-    with open(photo_path, "wb") as fh:
-        shutil.copyfileobj(file.file, fh)
+    try:
+        with open(photo_path, "wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+    except OSError as exc:
+        photo_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to save uploaded photo: {exc}",
+        ) from exc
 
     # Register face encoding
     ok = _pipeline.register_face_from_file(photo_path, person.name, person_id)
