@@ -7,6 +7,8 @@ inside the sub-modules that need them so that importing any single sub-module
 """
 from __future__ import annotations
 
+from typing import Any
+
 __all__ = [
     "FaceRecognitionPipeline",
     "RecognitionResult",
@@ -20,7 +22,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str):  # noqa: ANN001
+def __getattr__(name: str) -> Any:
     """Lazy-load submodule symbols on first access."""
     _map = {
         "FaceRecognitionPipeline": ("app.core.face_recognition_pipeline", "FaceRecognitionPipeline"),

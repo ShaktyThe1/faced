@@ -81,7 +81,9 @@ class Settings(BaseSettings):
     LIVENESS_MODEL_PATH: str = ""
 
     # ── Vector Index (face matching) ──────────────────────────────────────────
-    # When faiss-cpu is installed, use FAISS for O(log n) nearest-neighbour search.
+    # When faiss-cpu is installed, use FAISS for O(n) nearest-neighbour search
+    # with SIMD vectorisation, which is significantly faster in practice than
+    # the pure-numpy linear scan.
     # Set to False to force the linear fallback even if FAISS is available.
     VECTOR_INDEX_USE_FAISS: bool = True
 

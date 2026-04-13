@@ -22,7 +22,7 @@ from typing import Deque, Dict, Optional, Tuple
 import numpy as np
 
 try:
-    import cv2 as cv2 # type: ignore[import]
+    import cv2  # type: ignore[import]
     _CV2_AVAILABLE = True
 except ImportError:  # pragma: no cover
     _CV2_AVAILABLE = False
