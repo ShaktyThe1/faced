@@ -14,6 +14,7 @@ The wave state is tracked per-camera-stream (keyed by camera_id).
 from __future__ import annotations
 
 import collections
+import importlib
 import logging
 import pathlib
 from dataclasses import dataclass, field
@@ -31,17 +32,19 @@ except ImportError:  # pragma: no cover
 _MEDIAPIPE_AVAILABLE = False
 _USE_LEGACY_API = False
 
-try:
-    import mediapipe as mp
-    # mediapipe >= 0.10.14 uses the Tasks API (mp.tasks.vision)
+
+def _detect_mediapipe_api():
+    """Return the active MediaPipe module and whether the legacy Hands API is available."""
+    try:
+        mp = importlib.import_module("mediapipe")
+    except ImportError:  # pragma: no cover
+        return None, False
+
     if hasattr(mp, "solutions") and hasattr(mp.solutions, "hands"):
-        _MEDIAPIPE_AVAILABLE = True
-        _USE_LEGACY_API = True
-    elif hasattr(mp, "tasks"):
-        _MEDIAPIPE_AVAILABLE = True
-        _USE_LEGACY_API = False
-except ImportError:  # pragma: no cover
-    pass
+        return mp, True
+    if hasattr(mp, "tasks"):
+        return mp, False
+    return mp, False
 
 from config import settings
 
@@ -92,13 +95,15 @@ class GestureDetector:
         self._mp_drawing = None
         self._mp_hands_module = None
 
-        if not _MEDIAPIPE_AVAILABLE:
+        mp, use_legacy = _detect_mediapipe_api()
+
+        if mp is None:
             logger.warning(
                 "mediapipe is not installed – gesture detection disabled."
             )
             return
 
-        if _USE_LEGACY_API:
+        if use_legacy:
             # mediapipe < 0.10.14 with mp.solutions
             _mp_hands = mp.solutions.hands  # type: ignore[attr-defined]
             self._hands = _mp_hands.Hands(
