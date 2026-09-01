@@ -25,7 +25,7 @@ A production-ready, real-time **Face Recognition Attendance Management System** 
 | **Alert System** | ✅ Done | Unknown face, spoof attempt, zone entry, gesture sign-out alerts |
 | **JWT Authentication** | ✅ Done | Stateless token auth on all API endpoints |
 | **Admin Dashboard** | ✅ Done | Bootstrap 5 SPA: persons, cameras, attendance, alerts tabs |
-| **Excel/PDF Reports** | ✅ Done | Date-filtered attendance reports via openpyxl/ReportLab |
+| **Excel/PDF/CSV Reports** | ✅ Done | Date-filtered attendance reports via openpyxl/ReportLab/stdlib csv |
 | **Email Notifications** | ✅ Done | SMTP/TLS alert emails (configurable) |
 | **Geo-Fencing API** | ✅ Done | Zone management + radius-based fence checking |
 | **Edge Sync API** | ✅ Done | Endpoints for edge device synchronisation |
@@ -576,8 +576,9 @@ A **wave** is detected when the wrist X-coordinate oscillates left↔right with 
 |---|---|
 | Excel (XLSX) | `GET /api/reports/excel?start=2024-01-01&end=2024-01-31` |
 | PDF | `GET /api/reports/pdf?start=2024-01-01&end=2024-01-31` |
+| CSV | `GET /api/reports/csv?start=2024-01-01&end=2024-01-31` |
 
-Both endpoints require a Bearer token and support optional `person_id` filtering.
+All report endpoints require a Bearer token and support optional `person_id` filtering.
 
 ---
 
@@ -665,8 +666,11 @@ Internet → nginx (TLS) → uvicorn (multiple workers) → SQLite / PostgreSQL
 | `GET` | `/api/attendance` | Query attendance logs |
 | `GET` | `/api/alerts` | Query alerts |
 | `POST` | `/api/alerts/{id}/acknowledge` | Acknowledge an alert |
+| `POST` | `/api/alerts/acknowledge-all` | Acknowledge all alerts |
+| `DELETE` | `/api/alerts/{id}` | Delete an alert |
 | `GET` | `/api/reports/excel` | Download Excel report |
 | `GET` | `/api/reports/pdf` | Download PDF report |
+| `GET` | `/api/reports/csv` | Download CSV report |
 | `GET` | `/api/geo-zones` | List geo-fence zones |
 | `POST` | `/api/geo-zones` | Create a geo-fence zone |
 | `GET` | `/api/health` | Health check |
