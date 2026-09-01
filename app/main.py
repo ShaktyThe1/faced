@@ -22,6 +22,7 @@ from app.api import (
 from app.api.auth_router import router as auth_router
 from app.api.edge_sync import router as edge_router
 from app.api.websocket import router as ws_router
+from app.core.camera_stream import camera_manager
 from app.models.database import init_db
 from config import settings
 
@@ -81,16 +82,14 @@ app.include_router(ws_router)  # WebSocket routes don't get the /api prefix
 # ── Health check (must be registered before the static catch-all) ─────────────
 @app.get("/api/health")
 async def health_check():
-    from app.core.camera_stream import camera_manager
-
-    streams = getattr(camera_manager, "_streams", {})
-    running = sum(1 for s in streams.values() if s.is_running)
+    camera_states = camera_manager.list_cameras()
+    running = sum(1 for is_running in camera_states.values() if is_running)
     return {
         "status": "ok",
         "app": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "inference_mode": settings.INFERENCE_MODE,
-        "cameras": {"configured": len(streams), "running": running},
+        "cameras": {"configured": len(camera_states), "running": running},
     }
 
 

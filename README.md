@@ -578,7 +578,7 @@ A **wave** is detected when the wrist X-coordinate oscillates left↔right with 
 | PDF | `GET /api/reports/pdf?start=2024-01-01&end=2024-01-31` |
 | CSV | `GET /api/reports/csv?start=2024-01-01&end=2024-01-31` |
 
-Both endpoints require a Bearer token and support optional `person_id` filtering.
+All report endpoints require a Bearer token and support optional `person_id` filtering.
 
 ---
 
