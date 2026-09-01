@@ -222,3 +222,46 @@ class TestAlerts:
     def test_list_unacked_alerts(self, client, auth_headers):
         res = client.get("/api/alerts?unacknowledged_only=true", headers=auth_headers)
         assert res.status_code == 200
+
+    def test_acknowledge_all(self, client, auth_headers):
+        res = client.post("/api/alerts/acknowledge-all", headers=auth_headers)
+        assert res.status_code == 200
+        assert "acknowledged" in res.json()
+
+    def test_delete_nonexistent_alert(self, client, auth_headers):
+        res = client.delete("/api/alerts/nonexistent-id", headers=auth_headers)
+        assert res.status_code == 404
+
+
+class TestReports:
+    def test_csv_export(self, client, auth_headers):
+        res = client.get(
+            "/api/reports/csv?start=2024-01-01&end=2024-12-31",
+            headers=auth_headers,
+        )
+        assert res.status_code == 200
+        assert res.headers["content-type"].startswith("text/csv")
+        body = res.content.decode("utf-8-sig")
+        assert "Person" in body
+        assert "Timestamp" in body
+
+    def test_csv_export_requires_dates(self, client, auth_headers):
+        res = client.get("/api/reports/csv", headers=auth_headers)
+        assert res.status_code == 422
+
+    def test_excel_export(self, client, auth_headers):
+        res = client.get(
+            "/api/reports/excel?start=2024-01-01&end=2024-12-31",
+            headers=auth_headers,
+        )
+        assert res.status_code == 200
+
+
+class TestHealthExtended:
+    def test_health_contains_metrics(self, client):
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "ok"
+        assert "cameras" in data
+        assert "inference_mode" in data

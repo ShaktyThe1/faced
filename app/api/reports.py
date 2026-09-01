@@ -10,10 +10,27 @@ from fastapi.responses import Response
 
 from app.api.auth import get_current_user
 from app.models.database import get_db
-from app.services.report_service import export_excel, export_pdf
+from app.services.report_service import export_csv, export_excel, export_pdf
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(prefix="/reports", tags=["reports"])
+
+
+@router.get("/csv")
+async def download_csv(
+    start: date = Query(..., description="Start date (YYYY-MM-DD)"),
+    end: date = Query(..., description="End date (YYYY-MM-DD)"),
+    person_id: str = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _: dict = Depends(get_current_user),
+):
+    data = await export_csv(db, start, end, person_id)
+    filename = f"attendance_{start}_{end}.csv"
+    return Response(
+        content=data,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/excel")

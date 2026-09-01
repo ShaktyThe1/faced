@@ -81,7 +81,17 @@ app.include_router(ws_router)  # WebSocket routes don't get the /api prefix
 # ── Health check (must be registered before the static catch-all) ─────────────
 @app.get("/api/health")
 async def health_check():
-    return {"status": "ok", "app": settings.APP_NAME, "version": settings.APP_VERSION}
+    from app.core.camera_stream import camera_manager
+
+    streams = getattr(camera_manager, "_streams", {})
+    running = sum(1 for s in streams.values() if s.is_running)
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "inference_mode": settings.INFERENCE_MODE,
+        "cameras": {"configured": len(streams), "running": running},
+    }
 
 
 # ── Static Frontend (catch-all – must come last) ─────────────────────────────

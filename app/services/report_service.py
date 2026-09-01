@@ -7,6 +7,7 @@ Exports attendance data to:
 """
 from __future__ import annotations
 
+import csv
 import io
 import logging
 from datetime import date, datetime, timezone
@@ -69,6 +70,40 @@ async def _fetch_logs(
 
     result = await db.execute(q.order_by(AttendanceLog.timestamp))
     return list(result.scalars().all())
+
+
+async def export_csv(
+    db: AsyncSession,
+    start: date,
+    end: date,
+    person_id: Optional[str] = None,
+) -> bytes:
+    """Return CSV bytes for attendance logs in the date range."""
+    logs = await _fetch_logs(db, start, end, person_id)
+
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["#", "Person", "Employee ID", "Department", "Event", "Timestamp", "Camera", "Confidence", "Notes"]
+    )
+    for idx, log in enumerate(logs, start=1):
+        person_name = log.person.name if log.person else "?"
+        employee_id = log.person.employee_id if log.person and log.person.employee_id else ""
+        department = log.person.department if log.person and log.person.department else ""
+        camera_name = log.camera.name if log.camera else ""
+        writer.writerow([
+            idx,
+            person_name,
+            employee_id,
+            department,
+            log.event.value,
+            log.timestamp.strftime("%Y-%m-%d %H:%M:%S") if log.timestamp else "",
+            camera_name,
+            f"{log.confidence:.2%}" if log.confidence is not None else "",
+            log.notes or "",
+        ])
+
+    return buf.getvalue().encode("utf-8-sig")
 
 
 async def export_excel(
