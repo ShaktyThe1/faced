@@ -9,6 +9,9 @@
 const API = '/api';
 let TOKEN = localStorage.getItem('fa_token') || '';
 let wsConnections = {};  // camera_id → WebSocket
+let personsCache = [];   // [{id, name, ...}] for tag dropdowns
+let tagsCache = [];      // active tags from /tags (all scopes)
+const PLAYBACK_ID = 'playback';  // reserved stream id used by the playback modal
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 
@@ -142,11 +145,75 @@ async function loadDashboard() {
   }
 }
 
+// ── Person tagging ────────────────────────────────────────────────────────────
+
+async function refreshTags() {
+  try { tagsCache = (await apiFetch('/tags')) || []; } catch (e) { tagsCache = []; }
+  return tagsCache;
+}
+
+/** Tags in effect for a given view (camera-specific + global). */
+function tagsForCamera(camId) {
+  return tagsCache.filter(t => t.camera_id === null || t.camera_id === camId);
+}
+
+async function tagPerson(personId, camId) {
+  if (!personId) return;
+  try {
+    await apiFetch('/tags', {
+      method: 'POST',
+      body: JSON.stringify({ person_id: personId, camera_id: camId || null }),
+    });
+    await refreshTags();
+    renderTaggedBanner(camId);
+    loadCameras();
+    showToast('Person tagged – shown on screen until the tag is removed');
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function untagPerson(personId, camId) {
+  try {
+    let url = `/tags?person_id=${encodeURIComponent(personId)}`;
+    if (camId) url += `&camera_id=${encodeURIComponent(camId)}`;
+    await apiFetch(url, { method: 'DELETE' });
+    await refreshTags();
+    renderTaggedBanner(camId);
+    loadCameras();
+    showToast('Tag removed');
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+/** Show the pinned "tagged person" banner for a live/playback view. */
+function renderTaggedBanner(camId) {
+  const container = document.getElementById(`live-${camId}`);
+  if (!container) return;
+  const tags = tagsForCamera(camId);
+  let banner = container.querySelector('.tag-banner');
+  if (!tags.length) { if (banner) banner.remove(); return; }
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.className = 'tag-banner';
+    container.appendChild(banner);
+  }
+  banner.innerHTML = tags.map(t => `
+    <span class="badge bg-info text-dark me-1">
+      <i class="bi bi-pin-angle-fill"></i> ${esc(t.person_name)}
+      <a href="#" class="text-dark ms-1" title="Remove tag"
+         onclick="untagPerson('${esc(t.person_id)}', ${t.camera_id ? `'${esc(t.camera_id)}'` : 'null'});return false;">
+        <i class="bi bi-x-circle"></i></a>
+    </span>`).join('');
+}
+
 // ── Cameras ───────────────────────────────────────────────────────────────────
 
 async function loadCameras() {
-  const cameras = await apiFetch('/cameras');
+  const [cameras, persons] = await Promise.all([
+    apiFetch('/cameras'),
+    apiFetch('/persons'),
+    refreshTags(),
+  ]);
   if (!cameras) return;
+  personsCache = persons || [];
   const grid = document.getElementById('cameras-grid');
   grid.innerHTML = cameras.map(cam => `
     <div class="col-md-4">
@@ -164,6 +231,23 @@ async function loadCameras() {
         <div class="mt-1">
           <span class="badge ${cam.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${esc(cam.status)}</span>
         </div>
+        <div class="input-group input-group-sm mt-2">
+          <span class="input-group-text bg-dark text-info border-secondary" title="Tag a person to pin them on this screen">
+            <i class="bi bi-pin-angle"></i>
+          </span>
+          <select class="form-select form-select-sm bg-dark text-light border-secondary"
+                  id="tag-select-${esc(cam.id)}" onchange="tagPerson(this.value, '${esc(cam.id)}')">
+            <option value="">Tag person…</option>
+            ${personsCache.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+        ${tagsForCamera(cam.id).map(t => `
+          <span class="badge bg-info text-dark mt-2 me-1">
+            <i class="bi bi-pin-angle-fill"></i> ${esc(t.person_name)}
+            <a href="#" class="text-dark ms-1" title="Remove tag"
+               onclick="untagPerson('${esc(t.person_id)}', ${t.camera_id ? `'${esc(t.camera_id)}'` : 'null'});return false;">
+              <i class="bi bi-x-circle"></i></a>
+          </span>`).join('')}
         <div class="d-flex gap-2 mt-2">
           <button class="btn btn-success btn-sm flex-fill" onclick="startCamera('${esc(cam.id)}')">
             <i class="bi bi-play-fill"></i> Start
@@ -231,16 +315,21 @@ function connectLiveStream(cameraId) {
   const ws = new WebSocket(`${proto}://${location.host}/ws/stream/${cameraId}`);
   wsConnections[cameraId] = ws;
 
+  // Route frames to the playback modal when this is the active playback stream
+  const pbContainer = document.getElementById(`live-${PLAYBACK_ID}`);
+  const isPlayback = !!(pbContainer && pbContainer.dataset.cameraId === cameraId);
+  const containerId = isPlayback ? PLAYBACK_ID : cameraId;
+
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
-    const container = document.getElementById(`live-${cameraId}`);
+    const container = document.getElementById(`live-${containerId}`);
     if (!container) { ws.close(); return; }
 
     // Handle reconnecting status (no frame data)
     if (data.status === 'reconnecting' || !data.frame) {
-      let placeholder = document.getElementById(`live-placeholder-${cameraId}`);
+      let placeholder = document.getElementById(`live-placeholder-${containerId}`);
       if (!placeholder) {
-        container.innerHTML = `<div class="text-center text-white-50 p-4" id="live-placeholder-${cameraId}">
+        container.innerHTML = `<div class="text-center text-white-50 p-4" id="live-placeholder-${containerId}">
           <i class="bi bi-arrow-repeat fs-2 spin"></i>
           <div class="small mt-1">Reconnecting to camera...</div>
         </div>`;
@@ -252,16 +341,31 @@ function connectLiveStream(cameraId) {
     if (!img) {
       container.innerHTML = '';
       img = document.createElement('img');
-      img.alt = 'Live feed';
+      img.alt = isPlayback ? 'Playback feed' : 'Live feed';
       const overlay = document.createElement('div');
       overlay.className = 'overlay text-white';
-      overlay.id = `overlay-${cameraId}`;
+      overlay.id = `overlay-${containerId}`;
       container.appendChild(img);
       container.appendChild(overlay);
     }
     img.src = `data:image/jpeg;base64,${data.frame}`;
-    const ol = document.getElementById(`overlay-${cameraId}`);
-    if (ol) ol.textContent = data.faces.map(f => `${f.name} (${(f.confidence*100).toFixed(0)}%)`).join(', ');
+    const ol = document.getElementById(`overlay-${containerId}`);
+    if (ol) {
+      ol.innerHTML = data.faces.map(f =>
+        f.is_tagged
+          ? `<span class="face-tag tagged">★ ${esc(f.name)} (${(f.confidence*100).toFixed(0)}%)</span>`
+          : `<span class="face-tag">${esc(f.name)} (${(f.confidence*100).toFixed(0)}%)</span>`
+      ).join(' ');
+    }
+    // Keep the tagged-person banner in sync while the stream runs
+    if (data.tagged) {
+      const names = data.tagged.map(t => t.person_name).sort().join('|');
+      const prev = container.dataset.taggedNames || '';
+      if (names !== prev) {
+        container.dataset.taggedNames = names;
+        refreshTags().then(() => renderTaggedBanner(containerId));
+      }
+    }
   };
 
   ws.onerror = () => {};  // onclose handles reconnection
@@ -269,11 +373,60 @@ function connectLiveStream(cameraId) {
   ws.onclose = () => {
     delete wsConnections[cameraId];
     // Auto-reconnect after 2 seconds if the container still exists (camera page is still open)
-    const container = document.getElementById(`live-${cameraId}`);
+    const container = document.getElementById(`live-${containerId}`);
+    if (isPlayback) {
+      // Reconnect only while the playback modal is still showing this stream
+      if (container && container.dataset.cameraId === cameraId &&
+          document.getElementById('modal-playback').classList.contains('show')) {
+        setTimeout(() => connectLiveStream(cameraId), 2000);
+      }
+      return;
+    }
     if (container && document.getElementById('section-cameras') && !document.getElementById('section-cameras').classList.contains('d-none')) {
       setTimeout(() => connectLiveStream(cameraId), 2000);
     }
   };
+}
+
+// ── Playback ──────────────────────────────────────────────────────────────────
+// Plays a recorded video file / stream URL through the same annotation
+// pipeline as live cameras, so tags stay on screen during playback too.
+
+async function startPlayback() {
+  const source = document.getElementById('playback-source').value.trim();
+  if (!source) { showToast('Enter a video file path or URL', 'warning'); return; }
+  try {
+    await refreshTags();
+    // Register the playback stream (reuses an existing one with the same id)
+    const res = await apiFetch('/cameras', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Playback', source, fps: 15 }),
+    });
+    await apiFetch(`/cameras/${res.id}/start`, { method: 'POST' });
+    const container = document.getElementById(`live-${PLAYBACK_ID}`);
+    if (container) container.dataset.cameraId = res.id;
+    renderTaggedBanner(PLAYBACK_ID);
+    connectLiveStream(res.id);
+    showToast('Playback started – tags apply here too');
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function stopPlayback() {
+  const container = document.getElementById(`live-${PLAYBACK_ID}`);
+  const camId = container ? container.dataset.cameraId : null;
+  if (camId && wsConnections[camId]) { wsConnections[camId].close(); delete wsConnections[camId]; }
+  if (camId) {
+    try { await apiFetch(`/cameras/${camId}`, { method: 'DELETE' }); } catch (e) { /* already gone */ }
+    delete container.dataset.cameraId;
+  }
+  const el = document.getElementById(`live-${PLAYBACK_ID}`);
+  if (el) {
+    el.innerHTML = `<div class="text-center text-white-50 p-4" id="live-placeholder-${PLAYBACK_ID}">
+      <i class="bi bi-camera-video-off fs-2"></i>
+      <div class="small mt-1">Playback not started</div>
+    </div>`;
+  }
+  loadCameras();
 }
 
 // ── Persons ───────────────────────────────────────────────────────────────────
@@ -281,6 +434,7 @@ function connectLiveStream(cameraId) {
 async function loadPersons() {
   const persons = await apiFetch('/persons');
   if (!persons) return;
+  personsCache = persons;
   const tbody = document.getElementById('persons-table-body');
   tbody.innerHTML = persons.map(p => `
     <tr>
@@ -430,6 +584,15 @@ window.addEventListener('DOMContentLoaded', () => {
   ['filter-end', 'report-end'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = today;
   });
+
+  // Playback modal: stop the stream when closed; show tags while open
+  const playbackModal = document.getElementById('modal-playback');
+  if (playbackModal) {
+    playbackModal.addEventListener('hidden.bs.modal', () => stopPlayback());
+    playbackModal.addEventListener('shown.bs.modal', () => {
+      refreshTags().then(() => renderTaggedBanner(PLAYBACK_ID));
+    });
+  }
 
   if (TOKEN) {
     document.getElementById('login-overlay').classList.add('d-none');

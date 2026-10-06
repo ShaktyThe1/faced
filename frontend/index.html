@@ -125,9 +125,14 @@
     <section id="section-cameras" class="d-none">
       <div class="d-flex justify-content-between align-items-center mb-4">
         <h3><i class="bi bi-camera-video me-2 text-primary"></i>Cameras</h3>
-        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modal-add-camera">
-          <i class="bi bi-plus-circle me-1"></i> Add Camera
-        </button>
+        <div class="d-flex gap-2">
+          <button class="btn btn-outline-light btn-sm" data-bs-toggle="modal" data-bs-target="#modal-playback">
+            <i class="bi bi-play-circle me-1"></i> Playback
+          </button>
+          <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modal-add-camera">
+            <i class="bi bi-plus-circle me-1"></i> Add Camera
+          </button>
+        </div>
       </div>
       <div id="cameras-grid" class="row g-3"></div>
     </section>
@@ -231,6 +236,41 @@
       <div class="modal-footer border-secondary">
         <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
         <button class="btn btn-primary" onclick="addCamera()">Add</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Playback Modal -->
+<div class="modal fade" id="modal-playback" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content bg-dark text-light">
+      <div class="modal-header border-secondary">
+        <h5 class="modal-title"><i class="bi bi-play-circle me-2"></i>Playback</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-white-50 small mb-2">
+          Play a recorded video file or stream URL with the same face-recognition
+          annotations as live. Person tags apply here too and stay on screen
+          until removed.
+        </p>
+        <div class="input-group mb-3">
+          <input id="playback-source" class="form-control bg-secondary text-light border-0"
+                 placeholder="Video file path or URL (e.g. /data/clips/entrance.mp4 or https://…)" />
+          <button class="btn btn-success" onclick="startPlayback()">
+            <i class="bi bi-play-fill"></i> Play
+          </button>
+          <button class="btn btn-warning" onclick="stopPlayback()">
+            <i class="bi bi-stop-fill"></i> Stop
+          </button>
+        </div>
+        <div class="camera-card-live" id="live-playback">
+          <div class="text-center text-white-50 p-4" id="live-placeholder-playback">
+            <i class="bi bi-camera-video-off fs-2"></i>
+            <div class="small mt-1">Playback not started</div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

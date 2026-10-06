@@ -26,7 +26,7 @@ import pickle
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 try:
     import cv2  # type: ignore[import]
@@ -285,9 +285,17 @@ class FaceRecognitionPipeline:
 def draw_recognition_results(
     frame: np.ndarray,
     results: List[RecognitionResult],
+    is_tagged: Optional[Callable[[Optional[str]], bool]] = None,
 ) -> np.ndarray:
     """
     Draw bounding boxes and name labels onto *frame* (in-place).
+
+    Parameters
+    ----------
+    is_tagged:
+        Optional predicate receiving a ``person_id`` and returning True when
+        that person is currently tagged.  Tagged persons get a highlighted
+        (cyan) box with a "★ TAGGED" badge so they stand out on screen.
 
     Returns the annotated frame.
     """
@@ -295,16 +303,22 @@ def draw_recognition_results(
         return frame
     for res in results:
         top, right, bottom, left = res.face_location
-        if not res.is_live:
+        tagged = is_tagged is not None and is_tagged(res.person_id)
+        if tagged:
+            color = (255, 255, 0)  # cyan for tagged persons
+        elif not res.is_live:
             color = (0, 165, 255)  # orange for spoof
         elif res.name != "Unknown":
             color = (0, 255, 0)    # green for known live
         else:
             color = (0, 0, 255)    # red for unknown
-        cv2.rectangle(frame, (left, top), (right, bottom), color, 2)
+        thickness = 3 if tagged else 2
+        cv2.rectangle(frame, (left, top), (right, bottom), color, thickness)
         label = f"{res.name} ({res.confidence:.0%})"
         if not res.is_live:
             label += " [SPOOF?]"
+        if tagged:
+            label = f"* TAGGED: {label}"
         cv2.rectangle(frame, (left, bottom - 25), (right, bottom), color, cv2.FILLED)
         cv2.putText(
             frame,
@@ -312,7 +326,19 @@ def draw_recognition_results(
             (left + 4, bottom - 6),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.5,
-            (255, 255, 255),
+            (0, 0, 0) if tagged else (255, 255, 255),
             1,
         )
+        if tagged:
+            # Badge above the box so the tagged person is visible at a glance
+            cv2.rectangle(frame, (left, top - 22), (left + 90, top), color, cv2.FILLED)
+            cv2.putText(
+                frame,
+                "* TAGGED",
+                (left + 4, top - 6),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 0, 0),
+                1,
+            )
     return frame

@@ -18,6 +18,7 @@ from app.api import (
     mobile,
     persons,
     reports,
+    tags,
 )
 from app.api.auth_router import router as auth_router
 from app.api.edge_sync import router as edge_router
@@ -73,6 +74,7 @@ app.include_router(cameras.router, prefix=API_PREFIX)
 app.include_router(attendance.router, prefix=API_PREFIX)
 app.include_router(alerts.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)
+app.include_router(tags.router, prefix=API_PREFIX)
 app.include_router(geo_zones.router, prefix=API_PREFIX)
 app.include_router(mobile.router, prefix=API_PREFIX)
 app.include_router(edge_router, prefix=API_PREFIX)
