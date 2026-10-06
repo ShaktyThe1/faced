@@ -29,6 +29,8 @@ A production-ready, real-time **Face Recognition Attendance Management System** 
 | **Email Notifications** | ✅ Done | SMTP/TLS alert emails (configurable) |
 | **Geo-Fencing API** | ✅ Done | Zone management + radius-based fence checking |
 | **Edge Sync API** | ✅ Done | Endpoints for edge device synchronisation |
+| **Person Tagging** | ✅ Done | Pin a person so they stay highlighted on screen (live + playback) until the tag is removed |
+| **Playback** | ✅ Done | Play recorded video files/URLs through the same annotated pipeline; tags apply there too |
 | **Docker Deployment** | ✅ Done | Dockerfile + docker-compose with volume mounts |
 
 ## 🔜 Features Pending (Phase 2+)
@@ -470,6 +472,56 @@ curl -X POST http://localhost:8000/api/persons/<person_id>/photo \
 1. Open **http://localhost:8000** → log in
 2. Navigate to the **Persons** tab
 3. Click **Add Person** → fill in name/details → upload a face photo
+
+---
+
+## 🏷️ Person Tagging (Live & Playback)
+
+Tagging pins a person so they stay highlighted on screen — in the **live** camera
+view and in **playback** — until the tag is removed. Tagged persons get a cyan
+bounding box, a `★ TAGGED` badge on the video, and a pinned banner above the feed.
+
+### Tag a person (dashboard)
+
+1. Open the **Cameras** tab and start a camera.
+2. Use the **Tag person…** dropdown on the camera card and pick a person.
+3. The tagged person is now highlighted on that screen (and on playback) until you
+   click the ✕ on their tag badge to remove the tag.
+
+### Tag a person (API)
+
+```bash
+# Tag globally (applies to every camera and playback view)
+curl -X POST http://localhost:8000/api/tags \
+  -H "Authorization: ******" \
+  -H "Content-Type: application/json" \
+  -d '{"person_id":"<person_id>"}'
+
+# Tag for one camera only
+curl -X POST http://localhost:8000/api/tags \
+  -H "Authorization: ******" \
+  -H "Content-Type: application/json" \
+  -d '{"person_id":"<person_id>","camera_id":"<camera_id>"}'
+
+# List active tags (optionally scoped to a camera)
+curl "http://localhost:8000/api/tags?camera_id=<camera_id>" \
+  -H "Authorization: ******"
+
+# Remove a tag
+curl -X DELETE "http://localhost:8000/api/tags?person_id=<person_id>&camera_id=<camera_id>" \
+  -H "Authorization: ******"
+```
+
+## ▶️ Playback
+
+Playback runs a recorded video file (or any URL OpenCV can open) through the same
+face-recognition annotation pipeline as live cameras, so person tags stay on screen
+during playback too.
+
+1. Open the **Cameras** tab → click **Playback**.
+2. Enter a video file path or URL (e.g. `/data/clips/entrance.mp4` or `https://…`).
+3. Press **Play**. Tags are highlighted exactly as in the live view; press **Stop**
+   or close the dialog to end playback (the temporary playback stream is removed).
 
 ---
 
