@@ -23,6 +23,16 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; }
   padding: 8px 12px; font-size: 0.8rem;
 }
 
+/* Tagged person highlight (live + playback) */
+.camera-card-live .tag-banner {
+  position: absolute; top: 0; left: 0; right: 0;
+  padding: 6px 10px; font-size: 0.8rem;
+  background: linear-gradient(rgba(0,0,0,0.7), transparent);
+  z-index: 2;
+}
+.face-tag { color: #fff; margin-right: 6px; }
+.face-tag.tagged { color: #0dcaf0; font-weight: 700; }
+
 .spinner-overlay {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
   color: #fff; font-size: 2rem;
