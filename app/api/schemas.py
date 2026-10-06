@@ -39,6 +39,21 @@ class PersonOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Person Tagging ────────────────────────────────────────────────────────────
+
+class PersonTagCreate(BaseModel):
+    """Tag (pin) a person so they stay highlighted on screen."""
+    person_id: str
+    camera_id: Optional[str] = None  # None → applies to every camera / view
+
+
+class PersonTagOut(BaseModel):
+    person_id: str
+    person_name: str
+    camera_id: Optional[str]
+    tagged_at: float
+
+
 # ── Camera ─────────────────────────────────────────────────────────────────
 
 class CameraCreate(BaseModel):
