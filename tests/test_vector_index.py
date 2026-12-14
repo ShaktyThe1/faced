@@ -156,6 +156,20 @@ class TestFaissIndex:
         _, d = idx.search(enc_new)
         assert d < 1e-4
 
+    def test_infers_non_default_dimension(self):
+        """FaissIndex must handle non-128-d embeddings (e.g. 512-d ONNX encoders).
+
+        Regression: the dimension was hardcoded to 128, so adding 512-d
+        embeddings raised a FAISS dimension-mismatch error in edge mode.
+        """
+        rng = np.random.default_rng(3)
+        encs = [rng.random(512).astype(np.float64) for _ in range(3)]
+        store = _FakeStore(encodings=encs, names=["a", "b", "c"], person_ids=["pa", "pb", "pc"])
+        idx = self._make(store)
+        best_i, best_d = idx.search(encs[1])
+        assert best_i == 1
+        assert best_d < 1e-4
+
 
 # ── build_index factory ───────────────────────────────────────────────────────
 

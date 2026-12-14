@@ -66,6 +66,9 @@ class Settings(BaseSettings):
 
     # ── Alerts ───────────────────────────────────────────────────────────────
     ALERT_UNKNOWN_FACE: bool = True
+    # Minimum seconds between repeated alerts with the same (type, camera, person)
+    # key.  Prevents alert spam when an unknown/spoofed face stays in view.
+    ALERT_THROTTLE_SECONDS: int = 60
     ALERT_EMAIL_ENABLED: bool = False
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
@@ -91,6 +94,16 @@ class Settings(BaseSettings):
     # the pure-numpy linear scan.
     # Set to False to force the linear fallback even if FAISS is available.
     VECTOR_INDEX_USE_FAISS: bool = True
+
+    # ── Photo uploads ─────────────────────────────────────────────────────────
+    PHOTO_MAX_UPLOAD_MB: int = 10
+    PHOTO_ALLOWED_EXTENSIONS: List[str] = [".jpg", ".jpeg", ".png", ".bmp", ".webp"]
+
+    # ── WebSocket streaming ───────────────────────────────────────────────────
+    # When True, /ws/stream/{camera_id} requires a valid JWT passed as the
+    # ``token`` query parameter (browsers cannot set Authorization headers on
+    # native WebSocket connections).
+    WS_AUTH_REQUIRED: bool = True
 
     # ── CORS ──────────────────────────────────────────────────────────────────
     CORS_ORIGINS: List[str] = ["*"]

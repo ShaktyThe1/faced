@@ -88,3 +88,41 @@ class TestGestureDetector:
         result = detector._classify_wave(state, 640)
         assert result == Gesture.WAVE
         assert len(state.wrist_x_history) == 0
+
+    def test_disabled_detector_state_is_initialized(self):
+        """When MediaPipe is unavailable the detector must still be safely usable.
+
+        Regression: __init__ returned early without initialising _states, so
+        reset() raised AttributeError on a disabled detector.
+        """
+        from app.core.gesture_detection import Gesture, GestureDetector
+
+        with patch.dict("sys.modules", {"mediapipe": None}):  # forces ImportError
+            detector = GestureDetector()
+
+        detector.reset("cam-x")  # must not raise
+        gesture, _ = detector.process_frame(self._blank_frame(), "cam-x")
+        assert gesture == Gesture.NONE
+
+    def test_tasks_api_branch_uses_stored_module(self):
+        """Regression: the Tasks API path referenced `mp` from __init__'s local
+        scope, raising NameError at runtime.  It must use the stored module."""
+        from app.core.gesture_detection import Gesture, GestureDetector
+
+        detector = object.__new__(GestureDetector)
+        detector._hands = None
+        detector._hand_landmarker = MagicMock()
+        detector._mp = MagicMock()
+        detector._mp_drawing = None
+        detector._mp_hands_module = None
+        detector._states = {}
+        detector._frame_ts_ms = 0
+
+        result = MagicMock()
+        result.hand_landmarks = []
+        detector._hand_landmarker.detect_for_video.return_value = result
+
+        gesture, _ = detector.process_frame(self._blank_frame(), "cam-tasks")
+        assert gesture == Gesture.NONE
+        # The Tasks API path must have built an image via the stored module
+        assert detector._mp.Image.called

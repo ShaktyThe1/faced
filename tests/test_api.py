@@ -265,3 +265,54 @@ class TestHealthExtended:
         assert data["status"] == "ok"
         assert "cameras" in data
         assert "inference_mode" in data
+
+    def test_health_has_known_faces_and_uptime(self, client):
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        data = res.json()
+        assert "known_faces" in data
+        assert "uptime_seconds" in data
+
+
+class TestPersonValidation:
+    def test_invalid_email_rejected(self, client, auth_headers):
+        res = client.post(
+            "/api/persons",
+            json={"name": "Bad Email", "email": "not-an-email"},
+            headers=auth_headers,
+        )
+        assert res.status_code == 422
+
+    def test_valid_email_accepted(self, client, auth_headers):
+        res = client.post(
+            "/api/persons",
+            json={"name": "Good Email", "email": "person@example.com"},
+            headers=auth_headers,
+        )
+        assert res.status_code == 201
+        assert res.json()["email"] == "person@example.com"
+
+
+class TestPhotoUploadValidation:
+    def test_invalid_extension_rejected(self, client, auth_headers):
+        pid = client.post(
+            "/api/persons", json={"name": "Pic Target"}, headers=auth_headers
+        ).json()["id"]
+        res = client.post(
+            f"/api/persons/{pid}/photo",
+            files={"file": ("evil.exe", b"MZ\x90\x00", "application/octet-stream")},
+            headers=auth_headers,
+        )
+        assert res.status_code == 400
+
+    def test_photo_without_face_rejected(self, client, auth_headers):
+        pid = client.post(
+            "/api/persons", json={"name": "No Face"}, headers=auth_headers
+        ).json()["id"]
+        res = client.post(
+            f"/api/persons/{pid}/photo",
+            files={"file": ("photo.jpg", b"\xff\xd8\xff" + b"\x00" * 256, "image/jpeg")},
+            headers=auth_headers,
+        )
+        # face_recognition is mocked to detect no faces → 422
+        assert res.status_code == 422

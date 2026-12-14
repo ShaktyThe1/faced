@@ -38,6 +38,7 @@ from app.models import (
     Person,
 )
 from app.models.database import get_db
+from app.services.alert_service import alert_service, alert_throttle
 from app.services.geo_fence_service import geo_fence_service
 from config import settings
 
@@ -50,6 +51,24 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+async def _geo_fence_violation_alert(
+    db, person: Person, distance: float, event: str
+) -> None:
+    """Record a throttled GEO_FENCE_VIOLATION alert for a rejected check-in/out."""
+    if not alert_throttle.should_send(("GEO_FENCE_VIOLATION", person.id)):
+        return
+    await alert_service.trigger(
+        "GEO_FENCE_VIOLATION",
+        person_id=person.id,
+        camera_id=None,
+        message=(
+            f"Mobile {event} rejected for '{person.name}': outside geo-fence "
+            f"boundary ({distance:.0f} m from nearest zone)."
+        ),
+        db=db,
+    )
 
 
 @router.get("/dashboard", response_model=DashboardSummary)
@@ -161,6 +180,7 @@ async def mobile_checkin(
         geo_zone_id = zone_id
 
         if not is_inside:
+            await _geo_fence_violation_alert(db, person, distance, "check-in")
             return MobileCheckinResponse(
                 success=False,
                 message=(
@@ -236,6 +256,7 @@ async def mobile_checkout(
         geo_zone_id = zone_id
 
         if not is_inside:
+            await _geo_fence_violation_alert(db, person, distance, "check-out")
             return MobileCheckinResponse(
                 success=False,
                 message=(

@@ -82,6 +82,7 @@ async def sync_attendance(
         )
 
     synced = 0
+    skipped_duplicates = 0
     for record in payload.attendance_records:
         try:
             person_id = record.get("person_id")
@@ -101,6 +102,24 @@ async def sync_attendance(
                 if timestamp_str
                 else datetime.now(timezone.utc)
             )
+            # Normalise to naive UTC for consistent storage and comparison
+            if timestamp.tzinfo is not None:
+                timestamp = timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+
+            # Idempotency: skip records that were already synced (e.g. when an
+            # edge device retries a batch after a network failure)
+            existing = await db.execute(
+                select(AttendanceLog.id)
+                .where(
+                    AttendanceLog.person_id == person_id,
+                    AttendanceLog.event == event,
+                    AttendanceLog.timestamp == timestamp,
+                )
+                .limit(1)
+            )
+            if existing.scalar_one_or_none() is not None:
+                skipped_duplicates += 1
+                continue
 
             log = AttendanceLog(
                 person_id=person_id,
@@ -136,14 +155,16 @@ async def sync_attendance(
     await db.commit()
 
     logger.info(
-        "Edge sync complete: device=%s synced=%d encodings_updated=%s",
+        "Edge sync complete: device=%s synced=%d skipped_duplicates=%d encodings_updated=%s",
         payload.device_id,
         synced,
+        skipped_duplicates,
         encodings_updated,
     )
 
     return EdgeSyncResponse(
         synced_records=synced,
+        skipped_duplicates=skipped_duplicates,
         updated_encodings=encodings_updated,
         server_timestamp=now,
     )

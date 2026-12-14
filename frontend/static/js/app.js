@@ -87,7 +87,7 @@ function logout() {
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 
-const SECTIONS = ['dashboard', 'cameras', 'persons', 'attendance', 'alerts', 'reports'];
+const SECTIONS = ['dashboard', 'cameras', 'persons', 'attendance', 'alerts', 'reports', 'geo-zones'];
 
 function showSection(name) {
   SECTIONS.forEach(s => {
@@ -100,7 +100,7 @@ function showSection(name) {
     wsConnections = {};
   }
   const loaders = { dashboard: loadDashboard, cameras: loadCameras, persons: loadPersons,
-                    attendance: loadAttendance, alerts: loadAlerts };
+                    attendance: loadAttendance, alerts: loadAlerts, 'geo-zones': loadGeoZones };
   if (loaders[name]) loaders[name]();
 }
 
@@ -530,7 +530,8 @@ async function loadAlerts() {
     <tr class="${a.is_acknowledged ? 'opacity-50' : ''}">
       <td><span class="badge bg-warning text-dark">${esc(a.alert_type)}</span></td>
       <td>${esc(a.message)}</td>
-      <td>${esc(a.camera_id) || '–'}</td>
+      <td>${esc(a.person_name) || '–'}</td>
+      <td>${esc(a.camera_name || a.camera_id) || '–'}</td>
       <td>${esc(fmtTs(a.created_at))}</td>
       <td>
         ${!a.is_acknowledged ? `<button class="btn btn-sm btn-outline-light" onclick="ackAlert('${esc(a.id)}')">Ack</button>` : '<span class="text-success small">Acked</span>'}
@@ -548,11 +549,91 @@ async function ackAlert(id) {
   } catch (e) { showToast(e.message, 'danger'); }
 }
 
+async function ackAllAlerts() {
+  try {
+    const res = await apiFetch('/alerts/acknowledge-all', { method: 'POST' });
+    showToast(`Acknowledged ${res ? res.acknowledged : 0} alerts`);
+    loadAlerts();
+    loadDashboard();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+// ── Geo-Zones ─────────────────────────────────────────────────────────────────
+
+async function loadGeoZones() {
+  const zones = await apiFetch('/geo-zones');
+  if (!zones) return;
+  const tbody = document.getElementById('geo-zones-table-body');
+  tbody.innerHTML = zones.map(z => `
+    <tr>
+      <td>${esc(z.name)}</td>
+      <td>${esc(z.latitude.toFixed(5))}, ${esc(z.longitude.toFixed(5))}</td>
+      <td>${esc(z.radius_meters)} m</td>
+      <td><span class="badge ${z.is_active ? 'bg-success' : 'bg-secondary'}">${z.is_active ? 'Active' : 'Inactive'}</span></td>
+      <td>${esc(z.description) || '–'}</td>
+      <td>
+        <button class="btn btn-sm btn-danger" onclick="deleteGeoZone('${esc(z.id)}')">
+          <i class="bi bi-trash"></i>
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addGeoZone() {
+  const payload = {
+    name: document.getElementById('gz-name').value.trim(),
+    latitude: parseFloat(document.getElementById('gz-lat').value),
+    longitude: parseFloat(document.getElementById('gz-lon').value),
+    radius_meters: parseFloat(document.getElementById('gz-radius').value) || 100,
+    description: document.getElementById('gz-desc').value || null,
+  };
+  if (!payload.name || isNaN(payload.latitude) || isNaN(payload.longitude)) {
+    showToast('Name, latitude and longitude are required', 'warning');
+    return;
+  }
+  try {
+    await apiFetch('/geo-zones', { method: 'POST', body: JSON.stringify(payload) });
+    bootstrap.Modal.getInstance(document.getElementById('modal-add-geozone')).hide();
+    showToast('Geo-zone added');
+    loadGeoZones();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function deleteGeoZone(id) {
+  if (!confirm('Delete this geo-zone?')) return;
+  try {
+    await apiFetch(`/geo-zones/${id}`, { method: 'DELETE' });
+    showToast('Geo-zone deleted');
+    loadGeoZones();
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
+async function checkGeoLocation() {
+  const lat = parseFloat(document.getElementById('gz-check-lat').value);
+  const lon = parseFloat(document.getElementById('gz-check-lon').value);
+  const out = document.getElementById('gz-check-result');
+  if (isNaN(lat) || isNaN(lon)) { showToast('Enter valid coordinates', 'warning'); return; }
+  try {
+    const res = await apiFetch('/geo-zones/check', {
+      method: 'POST',
+      body: JSON.stringify({ latitude: lat, longitude: lon }),
+    });
+    if (!res) return;
+    out.className = `alert mt-2 ${res.is_inside ? 'alert-success' : 'alert-danger'}`;
+    out.textContent = res.is_inside
+      ? `Inside geo-zone (distance: ${res.distance_meters} m)`
+      : `Outside all geo-zones (nearest: ${res.distance_meters} m)`;
+    out.classList.remove('d-none');
+  } catch (e) { showToast(e.message, 'danger'); }
+}
+
 // ── Reports ───────────────────────────────────────────────────────────────────
 
 async function downloadReport(format) {
   // Validate format to prevent URL injection
-  const safeFormat = format === 'excel' ? 'excel' : 'pdf';
+  const safeFormat = ['csv', 'excel', 'pdf'].includes(format) ? format : 'pdf';
+  const extensions = { csv: 'csv', excel: 'xlsx', pdf: 'pdf' };
   const start = document.getElementById('report-start').value;
   const end = document.getElementById('report-end').value;
   if (!start || !end) { showToast('Please select a date range', 'warning'); return; }
@@ -566,7 +647,7 @@ async function downloadReport(format) {
     const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = blobUrl;
-    link.download = `attendance_${start}_${end}.${safeFormat === 'excel' ? 'xlsx' : 'pdf'}`;
+    link.download = `attendance_${start}_${end}.${extensions[safeFormat]}`;
     link.click();
     URL.revokeObjectURL(blobUrl);
   } catch (e) { showToast(e.message, 'danger'); }

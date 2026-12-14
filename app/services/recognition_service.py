@@ -20,10 +20,11 @@ import numpy as np
 
 from app.core.attendance_logic import attendance_engine
 from app.core.camera_stream import camera_manager
-from app.core.face_recognition_pipeline import FaceRecognitionPipeline, draw_recognition_results
+from app.core.face_recognition_pipeline import get_pipeline
 from app.core.gesture_detection import Gesture, GestureDetector
 from app.models import AttendanceEvent
 from app.models.database import AsyncSessionLocal
+from app.services.alert_service import alert_throttle
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,8 @@ class ProcessingWorker:
         self.camera_id = camera_id
         self._alert_callback = alert_callback
         self._stop_event = threading.Event()
-        self._face_pipeline = FaceRecognitionPipeline()
+        # Shared pipeline: encodings live in memory once per process, not per camera
+        self._face_pipeline = get_pipeline()
         self._gesture_detector = GestureDetector()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -105,7 +107,9 @@ class ProcessingWorker:
                         "Spoof/liveness failure: person=%s score=%.2f cam=%s",
                         res.name, res.liveness_score, self.camera_id,
                     )
-                    if self._alert_callback:
+                    if self._alert_callback and alert_throttle.should_send(
+                        ("SPOOF_ATTEMPT", self.camera_id, res.person_id)
+                    ):
                         snapshot = self._snapshot(frame)
                         await self._alert_callback(
                             "SPOOF_ATTEMPT",
@@ -121,17 +125,19 @@ class ProcessingWorker:
                     continue  # do NOT mark attendance for spoofed faces
 
                 if res.person_id is None:
-                    # Unknown face – trigger alert
+                    # Unknown face – trigger alert (throttled per camera so a
+                    # stranger standing in view doesn't flood the alert log)
                     if settings.ALERT_UNKNOWN_FACE and self._alert_callback:
-                        snapshot = self._snapshot(frame)
-                        await self._alert_callback(
-                            "UNKNOWN_FACE",
-                            person_id=None,
-                            camera_id=self.camera_id,
-                            message="Unknown face detected",
-                            snapshot=snapshot,
-                            db=db,
-                        )
+                        if alert_throttle.should_send(("UNKNOWN_FACE", self.camera_id)):
+                            snapshot = self._snapshot(frame)
+                            await self._alert_callback(
+                                "UNKNOWN_FACE",
+                                person_id=None,
+                                camera_id=self.camera_id,
+                                message="Unknown face detected",
+                                snapshot=snapshot,
+                                db=db,
+                            )
                     continue
 
                 # Mark IN automatically on entry
