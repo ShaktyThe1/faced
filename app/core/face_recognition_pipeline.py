@@ -23,10 +23,14 @@ from __future__ import annotations
 import logging
 import os
 import pickle
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
+
+if TYPE_CHECKING:
+    from app.core.onnx_inference import HybridInferencePipeline
 
 try:
     import cv2  # type: ignore[import]
@@ -83,6 +87,7 @@ class FaceRecognitionPipeline:
     """
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._store = EncodingsStore()
         self._encodings_path = settings.ENCODINGS_DIR / settings.ENCODINGS_FILE
         self._load_encodings()
@@ -92,6 +97,9 @@ class FaceRecognitionPipeline:
         from app.core.vector_index import build_index
         self._liveness = LivenessChecker()
         self._index = build_index(self._store)
+        # Created lazily on first ONNX-mode frame so cloud deployments never
+        # pay the ONNX Runtime initialisation cost.
+        self._hybrid: Optional["HybridInferencePipeline"] = None
 
     # ── Public API ─────────────────────────────────────────────────────────
 
@@ -110,20 +118,33 @@ class FaceRecognitionPipeline:
         """
         self._maybe_reload_encodings()
 
-        # face_recognition works with RGB
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+        if self._use_onnx():
+            # Edge / hybrid mode: ONNX Runtime detection + encoding
+            locations = self._hybrid.onnx_detector.detect(bgr_frame)  # type: ignore[union-attr]
+            if not locations:
+                return []
+            encodings = self._hybrid.onnx_encoder.encode(bgr_frame, locations)  # type: ignore[union-attr]
+        else:
+            if not (_CV2_AVAILABLE and _FACE_RECOGNITION_AVAILABLE):
+                raise RuntimeError(
+                    "dlib/face_recognition not available and ONNX models are not "
+                    "configured – cannot run face recognition. Install "
+                    "face-recognition or set INFERENCE_MODE=edge with ONNX models."
+                )
+            # face_recognition works with RGB
+            rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
 
-        # Detect face bounding boxes
-        locations = face_recognition.face_locations(
-            rgb,
-            number_of_times_to_upsample=settings.FACE_UPSAMPLING,
-            model=settings.FACE_DETECTION_MODEL,
-        )
-        if not locations:
-            return []
+            # Detect face bounding boxes
+            locations = face_recognition.face_locations(
+                rgb,
+                number_of_times_to_upsample=settings.FACE_UPSAMPLING,
+                model=settings.FACE_DETECTION_MODEL,
+            )
+            if not locations:
+                return []
 
-        # Compute 128-d embeddings for each face
-        encodings = face_recognition.face_encodings(rgb, locations)
+            # Compute 128-d embeddings for each face
+            encodings = face_recognition.face_encodings(rgb, locations)
 
         results: List[RecognitionResult] = []
         for location, encoding in zip(locations, encodings):
@@ -155,20 +176,32 @@ class FaceRecognitionPipeline:
 
         Returns True on success, False if no face was detected.
         """
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
-        locations = face_recognition.face_locations(rgb)
-        if not locations:
-            logger.warning("register_face: no face detected in frame for person '%s'", name)
-            return False
+        with self._lock:
+            if self._use_onnx():
+                locations = self._hybrid.onnx_detector.detect(bgr_frame)  # type: ignore[union-attr]
+                if not locations:
+                    logger.warning("register_face: no face detected in frame for person '%s'", name)
+                    return False
+                encodings = self._hybrid.onnx_encoder.encode(bgr_frame, [locations[0]])  # type: ignore[union-attr]
+                if not encodings:
+                    logger.warning("register_face: failed to encode face for person '%s'", name)
+                    return False
+                encoding = encodings[0]
+            else:
+                rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+                locations = face_recognition.face_locations(rgb)
+                if not locations:
+                    logger.warning("register_face: no face detected in frame for person '%s'", name)
+                    return False
 
-        # Use the first (largest) face only
-        encoding = face_recognition.face_encodings(rgb, [locations[0]])[0]
+                # Use the first (largest) face only
+                encoding = face_recognition.face_encodings(rgb, [locations[0]])[0]
 
-        self._store.encodings.append(encoding)
-        self._store.names.append(name)
-        self._store.person_ids.append(person_id)
+            self._store.encodings.append(encoding)
+            self._store.names.append(name)
+            self._store.person_ids.append(person_id)
 
-        self._save_encodings()
+            self._save_encodings()
         logger.info("Registered face for '%s' (id=%s)", name, person_id)
         return True
 
@@ -186,13 +219,14 @@ class FaceRecognitionPipeline:
 
     def remove_person(self, person_id: str) -> int:
         """Remove all encodings for *person_id*. Returns how many were removed."""
-        indices = [i for i, pid in enumerate(self._store.person_ids) if pid == person_id]
-        for i in reversed(indices):
-            del self._store.encodings[i]
-            del self._store.names[i]
-            del self._store.person_ids[i]
-        if indices:
-            self._save_encodings()
+        with self._lock:
+            indices = [i for i, pid in enumerate(self._store.person_ids) if pid == person_id]
+            for i in reversed(indices):
+                del self._store.encodings[i]
+                del self._store.names[i]
+                del self._store.person_ids[i]
+            if indices:
+                self._save_encodings()
         return len(indices)
 
     def reload(self) -> None:
@@ -214,20 +248,30 @@ class FaceRecognitionPipeline:
         Returns (name, person_id, confidence).
         Confidence is 1 - distance (higher = more similar).
         """
-        if not self._store.encodings:
-            return "Unknown", None, 0.0
+        with self._lock:
+            if not self._store.encodings:
+                return "Unknown", None, 0.0
 
-        best_idx, best_dist = self._index.search(encoding)
+            best_idx, best_dist = self._index.search(encoding)
 
-        if best_dist > settings.FACE_RECOGNITION_TOLERANCE:
-            return "Unknown", None, max(0.0, 1.0 - best_dist)
+            if best_dist > settings.FACE_RECOGNITION_TOLERANCE:
+                return "Unknown", None, max(0.0, 1.0 - best_dist)
 
-        confidence = max(0.0, 1.0 - best_dist)
-        return (
-            self._store.names[best_idx],
-            self._store.person_ids[best_idx],
-            confidence,
-        )
+            confidence = max(0.0, 1.0 - best_dist)
+            return (
+                self._store.names[best_idx],
+                self._store.person_ids[best_idx],
+                confidence,
+            )
+
+    def _use_onnx(self) -> bool:
+        """Whether to run ONNX inference for this frame (edge/hybrid mode)."""
+        if settings.INFERENCE_MODE == "cloud":
+            return False
+        if self._hybrid is None:
+            from app.core.onnx_inference import HybridInferencePipeline
+            self._hybrid = HybridInferencePipeline()
+        return self._hybrid.use_onnx
 
     def _load_encodings(self, force: bool = False) -> None:
         if not self._encodings_path.exists():
@@ -241,14 +285,15 @@ class FaceRecognitionPipeline:
         try:
             with open(self._encodings_path, "rb") as fh:
                 data = pickle.load(fh)
-            self._store.encodings = data.get("encodings", [])
-            self._store.names = data.get("names", [])
-            self._store.person_ids = data.get("person_ids", [])
-            self._store.mtime = mtime
-            # Rebuild the vector index after loading new encodings
-            if hasattr(self, "_index"):
-                from app.core.vector_index import build_index
-                self._index = build_index(self._store)
+            with self._lock:
+                self._store.encodings = data.get("encodings", [])
+                self._store.names = data.get("names", [])
+                self._store.person_ids = data.get("person_ids", [])
+                self._store.mtime = mtime
+                # Rebuild the vector index after loading new encodings
+                if hasattr(self, "_index"):
+                    from app.core.vector_index import build_index
+                    self._index = build_index(self._store)
             logger.info(
                 "Loaded %d face encodings from %s",
                 len(self._store),
@@ -275,11 +320,31 @@ class FaceRecognitionPipeline:
         with open(tmp_path, "wb") as fh:
             pickle.dump(data, fh)
         os.replace(tmp_path, self._encodings_path)  # atomic rename
-        self._store.mtime = self._encodings_path.stat().st_mtime
-        # Rebuild vector index to reflect new encodings
-        from app.core.vector_index import build_index
-        self._index = build_index(self._store)
+        with self._lock:
+            self._store.mtime = self._encodings_path.stat().st_mtime
+            # Rebuild vector index to reflect new encodings
+            from app.core.vector_index import build_index
+            self._index = build_index(self._store)
         logger.debug("Saved %d encodings to %s", len(self._store), self._encodings_path)
+
+
+# ── Shared singleton ──────────────────────────────────────────────────────────
+# The API layer (persons, websocket) and the per-camera processing workers all
+# share one pipeline instance so face encodings are loaded in memory exactly
+# once, and registrations are visible to every consumer immediately.
+
+_shared_pipeline: Optional["FaceRecognitionPipeline"] = None
+_shared_lock = threading.Lock()
+
+
+def get_pipeline() -> FaceRecognitionPipeline:
+    """Return the process-wide shared :class:`FaceRecognitionPipeline`."""
+    global _shared_pipeline
+    if _shared_pipeline is None:
+        with _shared_lock:
+            if _shared_pipeline is None:
+                _shared_pipeline = FaceRecognitionPipeline()
+    return _shared_pipeline
 
 
 def draw_recognition_results(

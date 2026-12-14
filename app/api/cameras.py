@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+import cv2
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

@@ -390,12 +390,15 @@ All settings can be overridden via environment variables or a `.env` file in the
 | `LIVENESS_MODEL_PATH` | *(empty)* | Optional ONNX model path for model-based liveness |
 | `VECTOR_INDEX_USE_FAISS` | `true` | Use FAISS for face matching (falls back to linear if unavailable) |
 | `ALERT_UNKNOWN_FACE` | `true` | Alert on unknown face |
+| `ALERT_THROTTLE_SECONDS` | `60` | Minimum gap between repeated alerts of the same type/camera/person (anti-spam) |
 | `ALERT_EMAIL_ENABLED` | `false` | Send email alerts |
 | `SMTP_HOST` | `smtp.gmail.com` | SMTP server |
 | `SMTP_PORT` | `587` | SMTP port |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | `` | SMTP credentials |
 | `GEO_FENCE_ENABLED` | `true` | Enable geo-fencing |
 | `GEO_FENCE_DEFAULT_RADIUS_METERS` | `100.0` | Default geo-fence radius |
+| `PHOTO_MAX_UPLOAD_MB` | `10` | Maximum face-photo upload size (MB) |
+| `PHOTO_ALLOWED_EXTENSIONS` | `.jpg,.jpeg,.png,.bmp,.webp` | Whitelisted photo upload extensions |
 | `CORS_ORIGINS` | `["*"]` | Allowed CORS origins |
 
 ---
@@ -642,9 +645,15 @@ All report endpoints require a Bearer token and support optional `person_id` fil
 | `SPOOF_ATTEMPT` | Face fails liveness / anti-spoofing check |
 | `PERSON_IN_ZONE` | Specific person appears in a monitored camera zone |
 | `GESTURE_SIGNOUT` | Wave gesture detected |
+| `GEO_FENCE_VIOLATION` | Mobile check-in/out rejected for being outside every geo-zone |
 
 Alerts are visible on the **Alerts** dashboard tab.  
-Email notifications require SMTP configuration (see [Configuration](#-configuration)).
+Repeated alerts with the same type/camera/person are throttled
+(`ALERT_THROTTLE_SECONDS`, default 60 s) so a stationary stranger cannot flood
+the alert log or the SMTP channel.  
+Email notifications are sent non-blockingly via `aiosmtplib` (with a
+threaded `smtplib` fallback) and require SMTP configuration
+(see [Configuration](#-configuration)).
 
 ---
 
@@ -652,6 +661,9 @@ Email notifications require SMTP configuration (see [Configuration](#-configurat
 
 - **JWT authentication** on all API endpoints
 - **Admin credentials** configurable via `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables
+- **Constant-time credential comparison** (`secrets.compare_digest`) against timing attacks
+- **Startup warnings** when default `SECRET_KEY` / `ADMIN_PASSWORD` are still in use
+- **Photo upload validation** – image-extension whitelist, 10 MB size cap, and decodability check
 - **Anti-spoofing** liveness detection blocks photo/video replay attacks
 - **Face encodings** are stored as binary `.pkl` files outside the web root (not served statically)
 - **Snapshot images** are saved to `data/snapshots/` (not served publicly)
@@ -748,10 +760,11 @@ Full interactive docs at **http://localhost:8000/api/docs** (Swagger UI).
 - [x] Geo-fencing API
 - [x] Edge sync API
 - [x] Docker deployment
+- [x] Geo-fencing + mobile attendance combo (with geo-fence violation alerts)
+- [x] Cloud + Edge hybrid deployment (ONNX runtime wired into the main pipeline)
+- [x] Idempotent edge sync (retry-safe attendance merging)
 - [ ] ArcFace / FaceNet model swap for improved accuracy
 - [ ] Mobile app (React Native) for attendance views
-- [ ] Geo-fencing + face recognition combo
-- [ ] Cloud + Edge hybrid deployment (ONNX runtime on edge devices)
 - [ ] Late-arrival prediction (ML analytics)
 - [ ] Multi-tenant support
 - [ ] Biometric multi-factor (face + fingerprint / voice)

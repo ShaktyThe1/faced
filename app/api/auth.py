@@ -5,6 +5,7 @@ For production, replace with a proper user database.
 from __future__ import annotations
 
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -49,6 +50,9 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
 
 
 def authenticate(username: str, password: str) -> Optional[dict]:
-    if username == _ADMIN_USERNAME and password == _ADMIN_PASSWORD:
+    # Constant-time comparison to avoid leaking credentials via timing
+    user_ok = secrets.compare_digest(username, _ADMIN_USERNAME)
+    pass_ok = secrets.compare_digest(password, _ADMIN_PASSWORD)
+    if user_ok and pass_ok:
         return {"sub": username, "role": "admin"}
     return None

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple
 
 import numpy as np
 
@@ -110,24 +110,41 @@ class FaissIndex(VectorIndex):
     FAISS flat L2 index for O(n) exact nearest-neighbour search (with fast
     SIMD vectorisation).
 
+    The embedding dimension is inferred from the store (128 for dlib, 512 for
+    typical ONNX encoders); it can also be forced via the *dim* argument.
+
     For very large stores (> ~10 k faces) consider switching to
     ``IndexIVFFlat`` for sub-linear search; flat L2 is sufficient for typical
     deployments.
     """
 
-    _DIM = 128  # dlib face embedding dimensionality
+    _DEFAULT_DIM = 128  # dlib face embedding dimensionality
 
-    def __init__(self, store: "EncodingsStore") -> None:
+    def __init__(self, store: "EncodingsStore", dim: Optional[int] = None) -> None:
         self._store = store
-        self._index = faiss.IndexFlatL2(self._DIM)
+        self._dim = dim or self._infer_dim(store) or self._DEFAULT_DIM
+        self._index = faiss.IndexFlatL2(self._dim)
         self._build(store)
 
+    @staticmethod
+    def _infer_dim(store: "EncodingsStore") -> Optional[int]:
+        for enc in store.encodings:
+            if enc is not None and np.asarray(enc).size:
+                return int(np.asarray(enc).ravel().shape[0])
+        return None
+
     def _build(self, store: "EncodingsStore") -> None:
+        # Recreate the index if the embedding dimension changed (e.g. switching
+        # between dlib 128-d and ONNX 512-d encoders).
+        dim = self._infer_dim(store)
+        if dim and dim != self._dim:
+            self._dim = dim
+            self._index = faiss.IndexFlatL2(self._dim)
         self._index.reset()
         if store.encodings:
             matrix = np.vstack(store.encodings).astype(np.float32)
             self._index.add(matrix)
-        logger.debug("FAISS index rebuilt with %d vectors", self._index.ntotal)
+        logger.debug("FAISS index rebuilt with %d vectors (dim=%d)", self._index.ntotal, self._dim)
 
     def search(self, encoding: np.ndarray) -> Tuple[int, float]:
         if self._index.ntotal == 0:

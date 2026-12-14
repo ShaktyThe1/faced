@@ -6,12 +6,15 @@ notifications.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import smtplib
+import threading
+import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, Hashable, List, Optional
 from datetime import datetime, timezone
 
 import cv2
@@ -22,6 +25,51 @@ from app.models.database import AsyncSessionLocal
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+try:
+    import aiosmtplib  # type: ignore[import]
+    _AIOSMTPLIB_AVAILABLE = True
+except ImportError:
+    _AIOSMTPLIB_AVAILABLE = False
+
+
+class AlertThrottle:
+    """
+    Rate-limits repeated alerts with the same key.
+
+    A camera pointed at an unknown person would otherwise generate an alert
+    (and a snapshot, and an email) for every processed frame.  The throttle
+    suppresses repeats of the same key for ``cooldown_seconds``.
+    """
+
+    def __init__(self, cooldown_seconds: float) -> None:
+        self._cooldown = cooldown_seconds
+        self._last_sent: Dict[Hashable, float] = {}
+        self._lock = threading.Lock()
+
+    def should_send(self, key: Hashable) -> bool:
+        """Return True (and record the send) if *key* is not in cooldown."""
+        if self._cooldown <= 0:
+            return True
+        now = time.monotonic()
+        with self._lock:
+            last = self._last_sent.get(key)
+            if last is not None and now - last < self._cooldown:
+                return False
+            self._last_sent[key] = now
+            return True
+
+    def reset(self, key: Optional[Hashable] = None) -> None:
+        """Clear one key, or every key when *key* is None."""
+        with self._lock:
+            if key is None:
+                self._last_sent.clear()
+            else:
+                self._last_sent.pop(key, None)
+
+
+# Module-level throttle shared by all processing workers
+alert_throttle = AlertThrottle(settings.ALERT_THROTTLE_SECONDS)
 
 
 class AlertService:
@@ -85,27 +133,46 @@ class AlertService:
     ) -> None:
         if not settings.SMTP_USERNAME or not settings.ALERT_EMAIL_TO:
             return
-        try:
-            msg = MIMEMultipart()
-            msg["From"] = settings.ALERT_EMAIL_FROM or settings.SMTP_USERNAME
-            msg["To"] = ", ".join(settings.ALERT_EMAIL_TO)
-            msg["Subject"] = f"[FaceAttend Alert] {alert_type}"
-            body = f"Alert: {alert_type}\n\n{message}"
-            if snapshot_path:
-                body += f"\n\nSnapshot saved at: {snapshot_path}"
-            msg.attach(MIMEText(body, "plain"))
 
-            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
-                smtp.starttls()
-                smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-                smtp.sendmail(
-                    msg["From"],
-                    settings.ALERT_EMAIL_TO,
-                    msg.as_string(),
+        msg = MIMEMultipart()
+        msg["From"] = settings.ALERT_EMAIL_FROM or settings.SMTP_USERNAME
+        msg["To"] = ", ".join(settings.ALERT_EMAIL_TO)
+        msg["Subject"] = f"[FaceAttend Alert] {alert_type}"
+        body = f"Alert: {alert_type}\n\n{message}"
+        if snapshot_path:
+            body += f"\n\nSnapshot saved at: {snapshot_path}"
+        msg.attach(MIMEText(body, "plain"))
+
+        try:
+            if _AIOSMTPLIB_AVAILABLE:
+                await aiosmtplib.send(
+                    msg,
+                    hostname=settings.SMTP_HOST,
+                    port=settings.SMTP_PORT,
+                    username=settings.SMTP_USERNAME,
+                    password=settings.SMTP_PASSWORD,
+                    start_tls=True,
+                    timeout=10,
                 )
+            else:
+                # Fallback: run the blocking smtplib send in a thread so the
+                # async event loop is never stalled by SMTP I/O.
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, self._send_email_sync, msg)
             logger.info("Alert email sent for %s", alert_type)
         except Exception as exc:
             logger.error("Failed to send alert email: %s", exc)
+
+    @staticmethod
+    def _send_email_sync(msg: MIMEMultipart) -> None:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
+            smtp.starttls()
+            smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+            smtp.sendmail(
+                msg["From"],
+                settings.ALERT_EMAIL_TO,
+                msg.as_string(),
+            )
 
 
 alert_service = AlertService()

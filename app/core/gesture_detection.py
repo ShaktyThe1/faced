@@ -35,15 +35,19 @@ _USE_LEGACY_API = False
 
 def _detect_mediapipe_api():
     """Return the active MediaPipe module and whether the legacy Hands API is available."""
+    global _MEDIAPIPE_AVAILABLE, _USE_LEGACY_API
     try:
         mp = importlib.import_module("mediapipe")
     except ImportError:  # pragma: no cover
+        _MEDIAPIPE_AVAILABLE = False
+        _USE_LEGACY_API = False
         return None, False
 
+    _MEDIAPIPE_AVAILABLE = True
     if hasattr(mp, "solutions") and hasattr(mp.solutions, "hands"):
+        _USE_LEGACY_API = True
         return mp, True
-    if hasattr(mp, "tasks"):
-        return mp, False
+    _USE_LEGACY_API = False
     return mp, False
 
 from config import settings
@@ -94,6 +98,13 @@ class GestureDetector:
         self._hand_landmarker = None  # new Tasks API handle
         self._mp_drawing = None
         self._mp_hands_module = None
+        self._mp = None               # mediapipe module reference
+
+        # Per-stream gesture state (initialised before any early return so
+        # reset()/process_frame() are always safe on a disabled detector)
+        self._states: Dict[str, GestureState] = {}
+        # Frame counter for Tasks API VIDEO mode (needs monotonic timestamps)
+        self._frame_ts_ms: int = 0
 
         mp, use_legacy = _detect_mediapipe_api()
 
@@ -102,6 +113,7 @@ class GestureDetector:
                 "mediapipe is not installed – gesture detection disabled."
             )
             return
+        self._mp = mp
 
         if use_legacy:
             # mediapipe < 0.10.14 with mp.solutions
@@ -144,11 +156,6 @@ class GestureDetector:
                 self._hand_landmarker = None
                 return
 
-        # Per-stream gesture state
-        self._states: Dict[str, GestureState] = {}
-        # Frame counter for Tasks API VIDEO mode (needs monotonic timestamps)
-        self._frame_ts_ms: int = 0
-
     # ── Public API ─────────────────────────────────────────────────────────
 
     def process_frame(
@@ -189,7 +196,7 @@ class GestureDetector:
         elif self._hand_landmarker is not None:
             # New Tasks API (VIDEO mode)
             rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
             self._frame_ts_ms += 33  # ~30 fps monotonic timestamp
             try:
                 result = self._hand_landmarker.detect_for_video(mp_image, self._frame_ts_ms)

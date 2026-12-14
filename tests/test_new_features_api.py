@@ -262,6 +262,44 @@ class TestMobileAPI:
         assert data["success"] is True
         assert data["event"] == "OUT"
 
+    def test_checkin_outside_geofence_creates_alert(self, client, auth_headers):
+        """A rejected mobile check-in must raise a GEO_FENCE_VIOLATION alert."""
+        # Zone far from the check-in coordinates (Sydney, far from all other
+        # zones created by other tests in this module)
+        client.post(
+            "/api/geo-zones",
+            json={
+                "name": "Sydney Office",
+                "latitude": -33.86,
+                "longitude": 151.20,
+                "radius_meters": 100.0,
+            },
+            headers=auth_headers,
+        )
+        res = client.post(
+            "/api/persons", json={"name": "Remote User"}, headers=auth_headers
+        )
+        person_id = res.json()["id"]
+
+        # Check in from Paris – far outside every zone created by any test
+        # (the NYC "Checkin Zone" has a 1000 m radius; Paris is ~5800 km away)
+        res = client.post(
+            "/api/mobile/checkin",
+            json={"person_id": person_id, "latitude": 48.8566, "longitude": 2.3522},
+            headers=auth_headers,
+        )
+        assert res.status_code == 200
+        assert res.json()["success"] is False
+        assert res.json()["geo_verified"] is False
+
+        alerts = client.get(
+            "/api/alerts?limit=500", headers=auth_headers
+        ).json()
+        assert any(
+            a["alert_type"] == "GEO_FENCE_VIOLATION" and a["person_id"] == person_id
+            for a in alerts
+        )
+
     def test_attendance_history(self, client, auth_headers):
         # Create person
         res = client.post(
@@ -355,6 +393,42 @@ class TestEdgeSyncAPI:
         data = res.json()
         assert data["synced_records"] == 1
         assert "server_timestamp" in data
+
+    def test_sync_is_idempotent(self, client, auth_headers):
+        """Re-syncing the same record (edge retry) must not duplicate rows."""
+        client.post(
+            "/api/edge/register",
+            json={"device_id": "idem-device", "device_name": "Idem Device"},
+            headers=auth_headers,
+        )
+        res = client.post(
+            "/api/persons", json={"name": "Idem User"}, headers=auth_headers
+        )
+        person_id = res.json()["id"]
+
+        record = {
+            "person_id": person_id,
+            "event": "IN",
+            "timestamp": "2024-05-01T09:00:00",
+            "confidence": 0.9,
+        }
+        first = client.post(
+            "/api/edge/sync",
+            json={"device_id": "idem-device", "attendance_records": [record]},
+            headers=auth_headers,
+        )
+        assert first.status_code == 200
+        assert first.json()["synced_records"] == 1
+
+        second = client.post(
+            "/api/edge/sync",
+            json={"device_id": "idem-device", "attendance_records": [record]},
+            headers=auth_headers,
+        )
+        assert second.status_code == 200
+        body = second.json()
+        assert body["synced_records"] == 0
+        assert body["skipped_duplicates"] == 1
 
     def test_sync_unregistered_device(self, client, auth_headers):
         res = client.post(

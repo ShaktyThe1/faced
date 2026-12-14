@@ -48,6 +48,11 @@
         </a>
       </li>
       <li class="nav-item">
+        <a href="#" class="nav-link text-white" id="nav-geo-zones" onclick="showSection('geo-zones')">
+          <i class="bi bi-geo-alt me-2"></i> Geo-Zones
+        </a>
+      </li>
+      <li class="nav-item">
         <a href="#" class="nav-link text-white" id="nav-reports" onclick="showSection('reports')">
           <i class="bi bi-file-earmark-bar-graph me-2"></i> Reports
         </a>
@@ -175,15 +180,43 @@
     <section id="section-alerts" class="d-none">
       <div class="d-flex justify-content-between align-items-center mb-4">
         <h3><i class="bi bi-bell me-2 text-primary"></i>Alerts</h3>
-        <div class="form-check form-switch">
-          <input class="form-check-input" type="checkbox" id="alerts-unacked-only" onchange="loadAlerts()" />
-          <label class="form-check-label" for="alerts-unacked-only">Unacknowledged only</label>
+        <div class="d-flex align-items-center gap-3">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="alerts-unacked-only" onchange="loadAlerts()" />
+            <label class="form-check-label" for="alerts-unacked-only">Unacknowledged only</label>
+          </div>
+          <button class="btn btn-outline-light btn-sm" onclick="ackAllAlerts()">
+            <i class="bi bi-check2-all me-1"></i> Acknowledge all
+          </button>
         </div>
       </div>
       <table class="table table-dark table-striped table-sm">
-        <thead><tr><th>Type</th><th>Message</th><th>Camera</th><th>Time</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Type</th><th>Message</th><th>Person</th><th>Camera</th><th>Time</th><th>Actions</th></tr></thead>
         <tbody id="alerts-table-body"></tbody>
       </table>
+    </section>
+
+    <!-- ── Geo-Zones section ─────────────────────────────────────────── -->
+    <section id="section-geo-zones" class="d-none">
+      <div class="d-flex justify-content-between align-items-center mb-4">
+        <h3><i class="bi bi-geo-alt me-2 text-primary"></i>Geo-Zones</h3>
+        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modal-add-geozone">
+          <i class="bi bi-plus-circle me-1"></i> Add Geo-Zone
+        </button>
+      </div>
+      <table class="table table-dark table-hover table-sm">
+        <thead><tr><th>Name</th><th>Coordinates</th><th>Radius</th><th>Status</th><th>Description</th><th>Actions</th></tr></thead>
+        <tbody id="geo-zones-table-body"></tbody>
+      </table>
+      <div class="card bg-secondary p-3 mt-4" style="max-width:520px;">
+        <h6 class="mb-2"><i class="bi bi-geo me-1"></i> Check a location</h6>
+        <div class="row g-2">
+          <div class="col"><input id="gz-check-lat" type="number" step="any" class="form-control form-control-sm bg-dark text-light border-secondary" placeholder="Latitude" /></div>
+          <div class="col"><input id="gz-check-lon" type="number" step="any" class="form-control form-control-sm bg-dark text-light border-secondary" placeholder="Longitude" /></div>
+          <div class="col-auto"><button class="btn btn-info btn-sm" onclick="checkGeoLocation()">Check</button></div>
+        </div>
+        <div id="gz-check-result" class="d-none"></div>
+      </div>
     </section>
 
     <!-- ── Reports section ──────────────────────────────────────────── -->
@@ -199,6 +232,9 @@
           <input id="report-end" type="date" class="form-control bg-dark text-light border-secondary" />
         </div>
         <div class="d-flex gap-2">
+          <button class="btn btn-info" onclick="downloadReport('csv')">
+            <i class="bi bi-filetype-csv me-1"></i> Export CSV
+          </button>
           <button class="btn btn-success" onclick="downloadReport('excel')">
             <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
           </button>
@@ -271,6 +307,31 @@
             <div class="small mt-1">Playback not started</div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Geo-Zone Modal -->
+<div class="modal fade" id="modal-add-geozone" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content bg-dark text-light">
+      <div class="modal-header border-secondary">
+        <h5 class="modal-title">Add Geo-Zone</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label">Name *</label><input id="gz-name" class="form-control bg-secondary text-light border-0" /></div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label">Latitude *</label><input id="gz-lat" type="number" step="any" class="form-control bg-secondary text-light border-0" placeholder="40.7128" /></div>
+          <div class="col"><label class="form-label">Longitude *</label><input id="gz-lon" type="number" step="any" class="form-control bg-secondary text-light border-0" placeholder="-74.0060" /></div>
+        </div>
+        <div class="mb-2"><label class="form-label">Radius (meters)</label><input id="gz-radius" type="number" class="form-control bg-secondary text-light border-0" value="100" /></div>
+        <div class="mb-2"><label class="form-label">Description</label><input id="gz-desc" class="form-control bg-secondary text-light border-0" /></div>
+      </div>
+      <div class="modal-footer border-secondary">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="addGeoZone()">Add</button>
       </div>
     </div>
   </div>

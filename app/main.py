@@ -4,6 +4,7 @@ FaceAttend – FastAPI Application Entry Point
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -34,15 +35,30 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+_DEFAULT_SECRET = "change-me-in-production-use-a-long-random-string"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # ── Startup ───────────────────────────────────────────────────────────
     logger.info("Starting %s v%s", settings.APP_NAME, settings.APP_VERSION)
+    app.state.started_at = time.time()
+
+    if settings.SECRET_KEY == _DEFAULT_SECRET:
+        logger.warning(
+            "SECURITY: SECRET_KEY is set to the built-in default. "
+            "Set a long random SECRET_KEY environment variable for production."
+        )
+    if settings.ADMIN_PASSWORD == "changeme":
+        logger.warning(
+            "SECURITY: ADMIN_PASSWORD is set to the built-in default. "
+            "Set the ADMIN_PASSWORD environment variable for production."
+        )
+
     await init_db()
     logger.info("Database initialised.")
     yield
     # ── Shutdown ──────────────────────────────────────────────────────────
-    from app.core.camera_stream import camera_manager
     camera_manager.stop_all()
     logger.info("All camera streams stopped.")
 
@@ -86,12 +102,22 @@ app.include_router(ws_router)  # WebSocket routes don't get the /api prefix
 async def health_check():
     camera_states = camera_manager.list_cameras()
     running = sum(1 for is_running in camera_states.values() if is_running)
+
+    known_faces = None
+    try:
+        from app.core.face_recognition_pipeline import get_pipeline
+        known_faces = get_pipeline().known_count()
+    except Exception:  # pragma: no cover - pipeline unavailable (e.g. no CV stack)
+        pass
+
     return {
         "status": "ok",
         "app": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "inference_mode": settings.INFERENCE_MODE,
         "cameras": {"configured": len(camera_states), "running": running},
+        "known_faces": known_faces,
+        "uptime_seconds": round(time.time() - getattr(app.state, "started_at", time.time()), 1),
     }
 
 

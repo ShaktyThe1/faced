@@ -13,14 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
 from app.api.schemas import PersonCreate, PersonOut, PersonUpdate
-from app.core.face_recognition_pipeline import FaceRecognitionPipeline
+from app.core.face_recognition_pipeline import get_pipeline
 from app.models import Person
 from app.models.database import get_db
 from config import settings
 
 router = APIRouter(prefix="/persons", tags=["persons"])
-
-_pipeline = FaceRecognitionPipeline()
 
 
 @router.get("", response_model=List[PersonOut])
@@ -82,7 +80,7 @@ async def delete_person(
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
     # Remove face encodings
-    _pipeline.remove_person(person_id)
+    get_pipeline().remove_person(person_id)
     # Remove photo directory if it exists
     photo_dir = settings.FACES_DIR / person_id
     if photo_dir.exists():
@@ -102,15 +100,32 @@ async def upload_photo(
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
 
-    # Save the uploaded image
-    suffix = Path(file.filename).suffix if file.filename else ".jpg"
+    # Validate the extension against an image whitelist
+    suffix = Path(file.filename).suffix.lower() if file.filename else ""
+    if suffix not in settings.PHOTO_ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported file type '{suffix or '(none)'}'. "
+                f"Allowed: {', '.join(settings.PHOTO_ALLOWED_EXTENSIONS)}"
+            ),
+        )
+
+    # Read with a hard size cap to prevent memory exhaustion
+    max_bytes = settings.PHOTO_MAX_UPLOAD_MB * 1024 * 1024
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Photo exceeds the {settings.PHOTO_MAX_UPLOAD_MB} MB size limit.",
+        )
+
     photo_dir = settings.FACES_DIR / person_id
     photo_dir.mkdir(parents=True, exist_ok=True)
     photo_path = photo_dir / f"photo{suffix}"
 
     try:
-        with open(photo_path, "wb") as fh:
-            shutil.copyfileobj(file.file, fh)
+        photo_path.write_bytes(data)
     except OSError as exc:
         photo_path.unlink(missing_ok=True)
         raise HTTPException(
@@ -118,8 +133,12 @@ async def upload_photo(
             detail=f"Failed to save uploaded photo: {exc}",
         ) from exc
 
-    # Register face encoding
-    ok = _pipeline.register_face_from_file(photo_path, person.name, person_id)
+    # Register face encoding (rejects unreadable / non-image content)
+    try:
+        ok = get_pipeline().register_face_from_file(photo_path, person.name, person_id)
+    except ValueError as exc:
+        photo_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not ok:
         photo_path.unlink(missing_ok=True)
         raise HTTPException(

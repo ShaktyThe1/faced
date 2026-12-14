@@ -3,10 +3,21 @@ Pydantic schemas used by the API layer.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field, field_validator
+
+# Lightweight email sanity check (avoids the email-validator dependency that
+# pydantic's EmailStr requires).
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(v: Optional[str]) -> Optional[str]:
+    if v is not None and v != "" and not _EMAIL_RE.match(v):
+        raise ValueError("invalid email address")
+    return v or None
 
 
 # ── Person ─────────────────────────────────────────────────────────────────
@@ -17,6 +28,11 @@ class PersonCreate(BaseModel):
     department: Optional[str] = None
     email: Optional[str] = None
 
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_email(v)
+
 
 class PersonUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=255)
@@ -24,6 +40,11 @@ class PersonUpdate(BaseModel):
     department: Optional[str] = None
     email: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_email(v)
 
 
 class PersonOut(BaseModel):
@@ -135,7 +156,9 @@ class AlertOut(BaseModel):
     id: str
     alert_type: str
     person_id: Optional[str]
+    person_name: Optional[str] = None
     camera_id: Optional[str]
+    camera_name: Optional[str] = None
     message: str
     snapshot_path: Optional[str]
     is_acknowledged: bool
@@ -262,5 +285,6 @@ class EdgeSyncRequest(BaseModel):
 
 class EdgeSyncResponse(BaseModel):
     synced_records: int
+    skipped_duplicates: int
     updated_encodings: bool
     server_timestamp: datetime
