@@ -379,6 +379,9 @@ All settings can be overridden via environment variables or a `.env` file in the
 | `SECRET_KEY` | `change-me-…` | JWT signing key |
 | `ADMIN_USERNAME` | `admin` | Admin login username |
 | `ADMIN_PASSWORD` | `changeme` | Admin login password |
+| `LOGIN_MAX_ATTEMPTS` | `5` | Failed logins allowed per window before lockout (brute-force protection) |
+| `LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for login rate limiting |
+| `ENCODINGS_KEY` | *(empty)* | AES-GCM key for encrypting face encodings at rest; auto-generates a dev key if unset |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/attendance.db` | SQLAlchemy async URL |
 | `FACE_RECOGNITION_TOLERANCE` | `0.55` | Distance threshold (lower = stricter) |
 | `FACE_DETECTION_MODEL` | `hog` | `hog` (CPU) or `cnn` (GPU) |
@@ -663,13 +666,35 @@ threaded `smtplib` fallback) and require SMTP configuration
 - **Admin credentials** configurable via `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables
 - **Constant-time credential comparison** (`secrets.compare_digest`) against timing attacks
 - **Startup warnings** when default `SECRET_KEY` / `ADMIN_PASSWORD` are still in use
+- **Security response headers** via middleware — `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, a restrictive `Content-Security-Policy`, and `Strict-Transport-Security` on HTTPS
 - **Photo upload validation** – image-extension whitelist, 10 MB size cap, and decodability check
+- **Camera-source validation** – allow-list of stream schemes (`rtsp/rtsps/rtmp/http/https`), device index, and known video-file extensions; unexpected schemes (`file://`, `tcp://`, …) are rejected to mitigate SSRF / local-file-read abuse (e.g. FFmpeg RTSP-redirect CVE-2026-107698)
 - **Anti-spoofing** liveness detection blocks photo/video replay attacks
-- **Face encodings** are stored as binary `.pkl` files outside the web root (not served statically)
+- **Face encodings encrypted at rest** with AES-GCM (`app/core/secure_store.py`); legacy plaintext `.pkl` files are transparently migrated on first load.  Set `ENCODINGS_KEY` in production
+- **Audit trail** — append-only JSONL log (`data/audit/audit.jsonl`) records logins, person/camera/geo-zone CRUD for accountability
 - **Snapshot images** are saved to `data/snapshots/` (not served publicly)
 - **Atomic file writes** for the encodings store (rename-on-write)
 - **Passwords** should be set via environment variables (never hard-coded in production)
 - **HTTPS** recommended via a reverse proxy (nginx/Caddy) in production
+
+### Recommended next step: migrate to PyJWT
+
+The project currently uses `python-jose`, which has algorithm-confusion and
+empty-HMAC-secret vulnerabilities (CVE-2024-33663, CVE-2026-120459,
+CVE-2026-85394).  Migrate to **PyJWT ≥ 2.15** (the current FastAPI-docs
+standard):
+
+```python
+# before
+from jose import JWTError, jwt
+# after
+import jwt
+from jwt.exceptions import InvalidTokenError
+```
+
+`jwt.decode(...)` in PyJWT requires an explicit `algorithms=[...]` argument
+and raises `InvalidTokenError` (not `JWTError`) — update the `except` clause
+accordingly, otherwise invalid tokens return 500 instead of 401.
 
 ---
 

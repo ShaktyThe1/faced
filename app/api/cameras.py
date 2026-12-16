@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import get_current_user
 from app.api.schemas import CameraCreate, CameraOut, CameraUpdate
 from app.core.camera_stream import camera_manager
+from app.core.security import CameraSourceError, get_audit_logger, validate_camera_source
 from app.models import Camera, CameraStatus
 from app.models.database import get_db
 from app.services.alert_service import alert_service
@@ -40,9 +41,14 @@ async def create_camera(
     db: AsyncSession = Depends(get_db),
     _: dict = Depends(get_current_user),
 ):
+    try:
+        validate_camera_source(payload.source)
+    except CameraSourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     camera = Camera(**payload.model_dump())
     db.add(camera)
     await db.flush()
+    get_audit_logger().log("camera_created", camera_id=camera.id, name=camera.name)
     return camera
 
 
