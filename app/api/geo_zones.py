@@ -17,6 +17,7 @@ from app.api.schemas import (
     GeoZoneOut,
     GeoZoneUpdate,
 )
+from app.core.security import get_audit_logger
 from app.models import GeoZone
 from app.models.database import get_db
 from app.services.geo_fence_service import geo_fence_service
@@ -42,6 +43,7 @@ async def create_geo_zone(
     zone = GeoZone(**payload.model_dump())
     db.add(zone)
     await db.flush()
+    get_audit_logger().log("geo_zone_created", zone_id=zone.id, name=zone.name)
     return zone
 
 
@@ -70,6 +72,7 @@ async def update_geo_zone(
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(zone, field, value)
     await db.flush()
+    get_audit_logger().log("geo_zone_updated", zone_id=zone.id)
     return zone
 
 
@@ -83,6 +86,7 @@ async def delete_geo_zone(
     if not zone:
         raise HTTPException(status_code=404, detail="Geo-zone not found")
     await db.delete(zone)
+    get_audit_logger().log("geo_zone_deleted", zone_id=zone_id)
 
 
 @router.post("/check", response_model=GeoCheckResponse)

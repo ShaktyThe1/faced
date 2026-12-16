@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 8  # 8 hours
 
+    # ── Login brute-force protection ────────────────────────────────────────
+    LOGIN_MAX_ATTEMPTS: int = 5
+    LOGIN_WINDOW_SECONDS: int = 300  # 5 minutes
+
     # ── Admin credentials ────────────────────────────────────────────────────
     # Override via ADMIN_USERNAME / ADMIN_PASSWORD environment variables.
     ADMIN_USERNAME: str = "admin"
@@ -47,6 +51,10 @@ class Settings(BaseSettings):
     FACE_DETECTION_MODEL: str = "hog"          # "hog" (CPU) or "cnn" (GPU)
     FACE_UPSAMPLING: int = 1
     ENCODINGS_FILE: str = "encodings.pkl"
+    # Key used to encrypt face encodings at rest (AES-GCM).  Provide a 44-char
+    # url-safe base64 32-byte key, or any passphrase (derived via SHA-256).
+    # Leave empty to auto-generate a development key under data/encodings/.key.
+    ENCODINGS_KEY: str = ""
 
     # ── Attendance Logic ──────────────────────────────────────────────────────
     ATTENDANCE_COOLDOWN_SECONDS: int = 30      # minimum gap between same-person events

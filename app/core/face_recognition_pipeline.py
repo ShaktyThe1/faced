@@ -283,8 +283,7 @@ class FaceRecognitionPipeline:
             return  # nothing changed
 
         try:
-            with open(self._encodings_path, "rb") as fh:
-                data = pickle.load(fh)
+            data = self._read_encodings_file()
             with self._lock:
                 self._store.encodings = data.get("encodings", [])
                 self._store.names = data.get("names", [])
@@ -315,17 +314,43 @@ class FaceRecognitionPipeline:
             "names": self._store.names,
             "person_ids": self._store.person_ids,
         }
-        self._encodings_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self._encodings_path.with_suffix(".tmp")
-        with open(tmp_path, "wb") as fh:
-            pickle.dump(data, fh)
-        os.replace(tmp_path, self._encodings_path)  # atomic rename
+        self._write_encodings_file(data)
         with self._lock:
             self._store.mtime = self._encodings_path.stat().st_mtime
             # Rebuild vector index to reflect new encodings
             from app.core.vector_index import build_index
             self._index = build_index(self._store)
         logger.debug("Saved %d encodings to %s", len(self._store), self._encodings_path)
+
+    # ── Encodings file I/O (encrypted at rest when available) ────────────────
+
+    def _read_encodings_file(self) -> dict:
+        """Read the encodings file, decrypting when it is encrypted at rest."""
+        if self._crypto_enabled():
+            from app.core.secure_store import load_encodings
+            return load_encodings(self._encodings_path)
+        with open(self._encodings_path, "rb") as fh:
+            return pickle.load(fh)
+
+    def _write_encodings_file(self, data: dict) -> None:
+        """Write the encodings file, encrypted at rest when available."""
+        if self._crypto_enabled():
+            from app.core.secure_store import save_encodings
+            save_encodings(self._encodings_path, data)
+            return
+        self._encodings_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self._encodings_path.with_suffix(".tmp")
+        with open(tmp_path, "wb") as fh:
+            pickle.dump(data, fh)
+        os.replace(tmp_path, self._encodings_path)  # atomic rename
+
+    @staticmethod
+    def _crypto_enabled() -> bool:
+        try:
+            from app.core.secure_store import _CRYPTO_AVAILABLE
+            return bool(_CRYPTO_AVAILABLE)
+        except Exception:
+            return False
 
 
 # ── Shared singleton ──────────────────────────────────────────────────────────

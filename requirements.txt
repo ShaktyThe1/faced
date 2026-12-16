@@ -30,7 +30,11 @@ sqlalchemy==2.0.29
 aiosqlite==0.20.0
 
 # Security
+# NOTE: python-jose has algorithm-confusion / empty-HMAC-secret CVEs.
+# Recommended migration: replace with PyJWT>=2.15 and update app/api/auth.py
+# (see README "Recommended next step: migrate to PyJWT").
 python-jose[cryptography]==3.4.0
+# pyjwt>=2.15.0
 passlib[bcrypt]==1.7.4
 cryptography==46.0.5
 

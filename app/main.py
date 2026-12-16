@@ -81,6 +81,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ── Security headers ──────────────────────────────────────────────────────────
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    from app.core.security import get_security_headers
+    is_https = request.url.scheme == "https" or (
+        request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    for key, value in get_security_headers(is_https).items():
+        response.headers.setdefault(key, value)
+    return response
+
 # ── API Routers ───────────────────────────────────────────────────────────────
 API_PREFIX = "/api"
 

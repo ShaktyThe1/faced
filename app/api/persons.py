@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import get_current_user
 from app.api.schemas import PersonCreate, PersonOut, PersonUpdate
 from app.core.face_recognition_pipeline import get_pipeline
+from app.core.security import get_audit_logger
 from app.models import Person
 from app.models.database import get_db
 from config import settings
@@ -39,6 +40,7 @@ async def create_person(
     person = Person(**payload.model_dump())
     db.add(person)
     await db.flush()
+    get_audit_logger().log("person_created", person_id=person.id, name=person.name)
     return person
 
 
@@ -67,6 +69,7 @@ async def update_person(
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(person, field, value)
     await db.flush()
+    get_audit_logger().log("person_updated", person_id=person.id)
     return person
 
 
@@ -86,6 +89,7 @@ async def delete_person(
     if photo_dir.exists():
         shutil.rmtree(photo_dir)
     await db.delete(person)
+    get_audit_logger().log("person_deleted", person_id=person_id)
 
 
 @router.post("/{person_id}/photo", response_model=PersonOut)
